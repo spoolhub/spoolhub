@@ -98,6 +98,7 @@ function applyJobToSnapshot(a: Activity, job: PrintJobResponse, printer?: Printe
     colorHex:      job.spoolColorHex  ?? a.snapshot?.colorHex,
     material:      job.spoolMaterial  ?? a.snapshot?.material,
     estimatedMins: remainingMins      ?? a.snapshot?.estimatedMins,
+    estimatedGrams: job.estimatedGrams ?? a.snapshot?.estimatedGrams,
     printFileName: job.printFileName  ?? a.snapshot?.printFileName,
     gramsUsed:     job.gramsUsed      ?? a.snapshot?.gramsUsed,
     printerName:   job.printerName    ?? a.snapshot?.printerName,

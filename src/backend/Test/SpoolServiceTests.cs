@@ -12,7 +12,6 @@ public class SpoolServiceTests
     private readonly IActivityService _activity = Substitute.For<IActivityService>();
     private readonly INfcTagService _nfc = Substitute.For<INfcTagService>();
     private readonly IRealtimeNotifier _notifier = Substitute.For<IRealtimeNotifier>();
-    private readonly IPrintJobRepository _printJobRepo = Substitute.For<IPrintJobRepository>();
     private readonly IPrinterRepository _printerRepo = Substitute.For<IPrinterRepository>();
     private readonly SpoolService _sut;
 
@@ -20,7 +19,7 @@ public class SpoolServiceTests
     {
         _printerRepo.GetAllAsync().Returns([]);
         _printerRepo.GetBySpoolIdAsync(Arg.Any<Guid>()).Returns((Domain.Models.Printer?)null);
-        _sut = new SpoolService(_repo, _activity, _nfc, _notifier, _printJobRepo, _printerRepo);
+        _sut = new SpoolService(_repo, _activity, _nfc, _notifier, _printerRepo);
     }
 
     [Fact]
@@ -274,6 +273,48 @@ public class SpoolServiceTests
     }
 
     [Fact]
+    public async Task AssignPrinterAsync_WhenActiveJobExists_DoesNotOverwriteJobSpoolWithLastAssignedTray()
+    {
+        // Repro: assign Black→T1 then Grey→T4 while a print is running.
+        // Old bug rewrote activeJob.SpoolId to Grey (last assign).
+        var black = BuildSpool();
+        var grey = BuildSpool();
+        var printer = new Domain.Models.Printer
+        {
+            Id = Guid.NewGuid(),
+            Name = "Hub one",
+            Brand = "Bambu Lab",
+            Model = "A1",
+            Protocol = "mqtt_cloud",
+            HasAms = true,
+            Tray1SpoolId = black.Id,
+            CreatedAt = DateTime.UtcNow
+        };
+        var activeJob = new PrintJob
+        {
+            Id = Guid.NewGuid(),
+            PrinterId = printer.Id,
+            SpoolId = black.Id,
+            Status = PrintJobStatus.Running,
+            Source = "mqtt",
+            StartedAt = DateTime.UtcNow,
+            LastUpdatedAt = DateTime.UtcNow
+        };
+
+        _repo.GetByIdAsync(grey.Id).Returns(grey);
+        _repo.UpdateAsync(Arg.Any<Spool>()).Returns(x => x.Arg<Spool>());
+        _printerRepo.GetBySpoolIdAsync(grey.Id).Returns((Domain.Models.Printer?)null);
+        _printerRepo.GetByIdAsync(printer.Id).Returns(printer);
+        _printerRepo.UpdateAsync(Arg.Any<Domain.Models.Printer>()).Returns(x => x.Arg<Domain.Models.Printer>());
+
+        var result = await _sut.AssignPrinterAsync(grey.Id, printer.Id, amsSlot: 4);
+
+        Assert.NotNull(result);
+        Assert.Equal(grey.Id, printer.Tray4SpoolId);
+        Assert.Equal(black.Id, activeJob.SpoolId); // print job stays on T1 Black
+    }
+
+    [Fact]
     public async Task AssignPrinterAsync_WhenTargetSlotOccupied_UnassignsPreviousSpool()
     {
         var incoming = BuildSpool();
@@ -294,7 +335,6 @@ public class SpoolServiceTests
         _printerRepo.GetBySpoolIdAsync(incoming.Id).Returns((Domain.Models.Printer?)null);
         _printerRepo.GetByIdAsync(printer.Id).Returns(printer);
         _printerRepo.UpdateAsync(Arg.Any<Domain.Models.Printer>()).Returns(x => x.Arg<Domain.Models.Printer>());
-        _printJobRepo.GetActiveByPrinterIdAsync(printer.Id).Returns((PrintJob?)null);
 
         _repo.GetByIdAsync(previous.Id).Returns(previous);
 
@@ -331,7 +371,6 @@ public class SpoolServiceTests
         _printerRepo.GetBySpoolIdAsync(incoming.Id).Returns((Domain.Models.Printer?)null);
         _printerRepo.GetByIdAsync(printer.Id).Returns(printer);
         _printerRepo.UpdateAsync(Arg.Any<Domain.Models.Printer>()).Returns(x => x.Arg<Domain.Models.Printer>());
-        _printJobRepo.GetActiveByPrinterIdAsync(printer.Id).Returns((PrintJob?)null);
 
         var result = await _sut.AssignPrinterAsync(incoming.Id, printer.Id, amsSlot: null, displacedStockLocation: "Shelf C");
 

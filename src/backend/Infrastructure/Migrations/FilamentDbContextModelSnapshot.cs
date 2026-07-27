@@ -184,6 +184,15 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("EstimatedFinishTime")
                         .HasColumnType("INTEGER");
 
+                    b.Property<float?>("EstimatedGrams")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("AmsMapping")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GcodeFileName")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("FilamentDeducted")
                         .HasColumnType("INTEGER");
 
@@ -211,6 +220,36 @@ namespace Infrastructure.Migrations
 
                     b.Property<Guid?>("SpoolId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("Tray1Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float?>("Tray1Weight")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("Tray2Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float?>("Tray2Weight")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("Tray3Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float?>("Tray3Weight")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("Tray4Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float?>("Tray4Weight")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("ExtraActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<float?>("ExtraWeight")
+                        .HasColumnType("REAL");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("TEXT");

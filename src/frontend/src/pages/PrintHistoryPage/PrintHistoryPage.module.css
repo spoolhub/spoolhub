@@ -1,6 +1,5 @@
 /* ============ Print History Page ============ */
 
-/* Page shell */
 .page {
   display: flex;
   flex-direction: column;
@@ -9,7 +8,6 @@
   padding-bottom: 80px;
 }
 
-/* Top bar */
 .topbar {
   display: flex;
   align-items: center;
@@ -38,7 +36,6 @@
   text-overflow: ellipsis;
 }
 
-/* Search */
 .search {
   display: flex;
   align-items: center;
@@ -84,47 +81,6 @@
   padding: 1px 6px;
 }
 
-/* Buttons */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 42px;
-  padding: 0 17px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  font-size: 13.5px;
-  cursor: pointer;
-  transition: 0.16s var(--ease);
-  white-space: nowrap;
-}
-.btn:hover {
-  background: var(--surface-2);
-}
-.btn svg {
-  width: 16px;
-  height: 16px;
-}
-.btnPrimary {
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
-}
-.btnPrimary:hover {
-  filter: brightness(1.06);
-}
-.btnIcon {
-  width: 42px;
-  padding: 0;
-  justify-content: center;
-  color: var(--muted);
-}
-
-/* Filter chips bar */
 .invbar {
   display: flex;
   align-items: center;
@@ -161,7 +117,6 @@
   color: #fff;
 }
 
-/* Panel */
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -188,7 +143,7 @@
   font-family: var(--font-num);
 }
 
-/* Table */
+/* Compact list table */
 .jtablewrap {
   padding: 6px var(--card-pad) var(--card-pad);
   overflow-x: auto;
@@ -196,7 +151,7 @@
 .jtable {
   width: 100%;
   border-collapse: collapse;
-  min-width: 680px;
+  min-width: 760px;
 }
 .jtable th {
   text-align: left;
@@ -205,10 +160,10 @@
   letter-spacing: 0.06em;
   color: var(--faint);
   font-weight: 700;
-  padding: 8px 14px;
+  padding: 8px 12px;
 }
 .jtable td {
-  padding: 13px 14px;
+  padding: 11px 12px;
   border-top: 1px solid var(--border-2);
   font-size: 13px;
   vertical-align: middle;
@@ -222,41 +177,80 @@
 .jpart {
   font-weight: 600;
   letter-spacing: -0.01em;
-}
-.jsub {
-  font-size: 11.5px;
-  color: var(--faint);
-  margin-top: 1px;
-}
-.jspool {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.jspool .sc {
-  width: 28px;
-  height: 28px;
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-.jspool .scn {
-  min-width: 0;
-}
-.jspool .scn .a {
-  font-size: 12.5px;
+  max-width: 280px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.jspool .scn .b {
-  font-size: 11px;
-  color: var(--faint);
+.jid {
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-family: var(--font-num);
+  font-feature-settings: var(--num-feat);
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.jprinter {
+  white-space: nowrap;
+  color: var(--muted);
 }
 .jnum {
   font-family: var(--font-num);
   font-feature-settings: var(--num-feat);
+  white-space: nowrap;
+}
+.muted {
+  color: var(--faint);
+}
+.plannedGrams {
+  color: var(--text);
+}
+.gramsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--font-num);
+  font-feature-settings: var(--num-feat);
+  white-space: nowrap;
+}
+.gramsTrayLabel {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--faint);
+}
+
+/* Tray column: same one-row style as grams — T1 🟠  T4 ⚫ */
+.trayRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.trayChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s var(--ease);
+}
+button.trayChip:hover {
+  background: var(--accent-soft);
+}
+.trayLabel {
+  font-family: var(--font-num);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--faint);
 }
 
 /* Status badges */
@@ -279,34 +273,24 @@
   background: oklch(0.6 0.13 150 / 0.14);
   color: oklch(0.46 0.12 150);
 }
-.jstatusDone i {
-  background: oklch(0.6 0.13 150);
-}
+.jstatusDone i { background: oklch(0.6 0.13 150); }
 .jstatusFailed {
   background: oklch(0.62 0.16 25 / 0.13);
   color: oklch(0.52 0.15 25);
 }
-.jstatusFailed i {
-  background: oklch(0.62 0.16 25);
-}
+.jstatusFailed i { background: oklch(0.62 0.16 25); }
 .jstatusPrinting {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.jstatusPrinting i {
-  background: var(--accent);
-}
+.jstatusPrinting i { background: var(--accent); }
 
-/* Empty state */
 .emptyNote {
   padding: 48px 24px;
   text-align: center;
   color: var(--faint);
   font-size: 14px;
-  grid-column: 1 / -1;
 }
-
-/* Loading */
 .loading {
   padding: 40px;
   text-align: center;
@@ -314,12 +298,6 @@
   font-size: 14px;
 }
 
-/* Bottom spacer */
-.botspacer {
-  height: 70px;
-}
-
-/* Dark theme overrides */
 :global([data-theme="dark"]) .jstatusDone {
   color: oklch(0.74 0.13 150);
 }
@@ -330,7 +308,6 @@
   color: var(--accent);
 }
 
-/* Console (dir=b) overrides */
 :global([data-dir="b"]) .topbar h1 {
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -349,15 +326,14 @@
   font-family: var(--font-num);
   font-weight: 500;
 }
-:global([data-dir="b"]) .jstatus {
+:global([data-dir="b"]) .jstatus,
+:global([data-dir="b"]) .trayBadge {
   border-radius: 5px;
   font-family: var(--font-num);
 }
 
 @media (max-width: 900px) {
-  .search { display: none }
-  .btnIcon { display: none }
-  .invbar { flex-direction: column; align-items: stretch }
+  .search { display: none; }
 }
 
 @media (max-width: 767px) {

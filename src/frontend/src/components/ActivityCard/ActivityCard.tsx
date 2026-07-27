@@ -132,6 +132,13 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
     return m ? parseFloat(m[1]) : null
   })()
 
+  const printPlannedGrams = (() => {
+    if (activity.eventType !== 'PrintStarted' && activity.eventType !== 'PrintPaused' && activity.eventType !== 'PrintResumed')
+      return null
+    if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) return snap.estimatedGrams
+    return null
+  })()
+
   const printEstimatedMins = (
     (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintPaused') && snap?.estimatedMins
   ) ? snap.estimatedMins : null
@@ -343,6 +350,15 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
                 <span className={styles.flatEstTime}>{formatMins(printEstimatedMins)}</span>
               </>
             )}
+            {printPlannedGrams != null && printPlannedGrams > 0 && (
+              <>
+                {(showWeightInInfo || (printEstimatedMins != null && printEstimatedMins > 0)) && (
+                  <span className={styles.flatSep}>·</span>
+                )}
+                <span className={styles.flatUsedBadge}>~{printPlannedGrams}g</span>
+                <span className={styles.flatUsedLabel}>{t('activityCard.willUse')}</span>
+              </>
+            )}
             {isPrintCompleted && printUsedGrams != null && printUsedGrams > 0 && (
               <>
                 {(printEstimatedMins != null && printEstimatedMins > 0) && <span className={styles.flatSep}>·</span>}
@@ -354,6 +370,7 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
               <>
                 {(showWeightInInfo
                   || (printEstimatedMins != null && printEstimatedMins > 0)
+                  || (printPlannedGrams != null && printPlannedGrams > 0)
                   || (isPrintCompleted && printUsedGrams != null && printUsedGrams > 0)) && (
                   <span className={styles.flatSep}>·</span>
                 )}

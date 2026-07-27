@@ -102,6 +102,10 @@ export function buildMetaPills(activity: Activity, t: TFunction): string[] {
     if (activity.eventType === 'PrintCompleted' && snap?.gramsUsed != null && snap.gramsUsed > 0) {
       pills.push(`${snap.gramsUsed}g ${t('activityCard.used')}`)
     }
+    if ((activity.eventType === 'PrintStarted' || activity.eventType === 'PrintPaused' || activity.eventType === 'PrintResumed')
+      && snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
+      pills.push(`~${snap.estimatedGrams}g ${t('activityCard.willUse')}`)
+    }
     const file = parsePrintFile(activity)
     if (file) pills.push(file)
   }

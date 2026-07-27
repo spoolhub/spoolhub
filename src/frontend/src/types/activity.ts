@@ -16,6 +16,7 @@ export interface ActivitySnapshot {
   colorName?: string
   stockLocation?: string
   estimatedMins?: number
+  estimatedGrams?: number
   printJobId?: string
   printFileName?: string
   gramsUsed?: number

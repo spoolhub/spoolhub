@@ -34,13 +34,24 @@ const MATNAME: Record<string, string> = {
 function formatRelativeTime(dateStr: string | null): string {
   if (!dateStr) return 'Never'
   const date = new Date(dateStr); const now = new Date()
-  const diffH = Math.floor((now.getTime() - date.getTime()) / 3600000)
+  const diffMs = now.getTime() - date.getTime()
+  const diffM = Math.floor(diffMs / 60000)
+  const diffH = Math.floor(diffMs / 3600000)
   const diffD = Math.floor(diffH / 24)
   const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+  if (diffM < 1) return 'Just now'
+  if (diffM < 60) return `${diffM} min ago`
   if (diffH < 24) return `${diffH} hrs ago`
   if (diffD === 1) return `Yesterday ${time}`
   if (diffD < 7) return `${date.toLocaleDateString('en-US', { weekday: 'short' })} ${time}`
   return date.toLocaleDateString('en-GB')
+}
+
+type TimelineEvent = {
+  key: string
+  at: number
+  title: string
+  when: string
 }
 
 interface Props {
@@ -130,7 +141,18 @@ export default function SpoolDetailDrawer({ spool, printers, onClose, onUpdated,
         if (!cancelled) {
           setPrintJobs(
             jobs
-              .filter(j => j.status === 'finished' && j.gramsUsed > 0)
+              .filter(j => j.status === 'finished')
+              .map(j => {
+                const filamentGrams = (j.filaments ?? [])
+                  .filter(f => f.spoolId === spool.id)
+                  .reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
+                // Prefer this spool's tray share; fall back to job total only for legacy single-spool rows.
+                const gramsUsed = filamentGrams > 0
+                  ? filamentGrams
+                  : (j.spoolId === spool.id ? j.gramsUsed : 0)
+                return { ...j, gramsUsed }
+              })
+              .filter(j => j.gramsUsed > 0)
               .sort((a, b) => new Date(b.finishedAt ?? b.startedAt).getTime() - new Date(a.finishedAt ?? a.startedAt).getTime())
               .slice(0, 5)
           )
@@ -139,6 +161,48 @@ export default function SpoolDetailDrawer({ spool, printers, onClose, onUpdated,
       .catch(() => { if (!cancelled) setPrintJobs([]) })
     return () => { cancelled = true }
   }, [spool.id])
+
+  const recentActivity = useMemo(() => {
+    const events: TimelineEvent[] = []
+
+    if (spool.printerName) {
+      const at = spool.lastScannedAt ? new Date(spool.lastScannedAt).getTime() : 0
+      events.push({
+        key: 'loaded',
+        at,
+        title: `${t('spoolDetail.loadedOn', { printer: spool.printerName })}${
+          spool.amsSlot ? ` · ${t('spoolDetail.slot', { slot: spool.amsSlot })}` : ''
+        }`,
+        when: formatRelativeTime(spool.lastScannedAt),
+      })
+    }
+
+    for (const job of printJobs) {
+      const at = new Date(job.finishedAt ?? job.startedAt).getTime()
+      events.push({
+        key: `job-${job.id}`,
+        at,
+        title: t('spoolDetail.usedOnPrinter', {
+          grams: job.gramsUsed.toFixed(2),
+          printer: job.printerName ?? t('spoolDetail.unknownPrinter'),
+        }),
+        when: formatRelativeTime(job.finishedAt ?? job.startedAt),
+      })
+    }
+
+    events.push({
+      key: 'created',
+      at: new Date(spool.createdAt).getTime(),
+      title: t('spoolDetail.addedToInventory'),
+      when: new Date(spool.createdAt).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+    })
+
+    return events.sort((a, b) => b.at - a.at)
+  }, [spool, printJobs, t])
 
   const startEdit = (s: SpoolResponse) => {
     setEditForm({ ...s, isLoadedInPrinter: !!s.printerId, printerId: s.printerId ?? null, amsSlot: s.amsSlot ?? null })
@@ -425,39 +489,15 @@ export default function SpoolDetailDrawer({ spool, printers, onClose, onUpdated,
         <div className={styles.dwsec}>
           <h3>{t('home.recentActivity')}</h3>
           <div className={styles.dwts}>
-            {s.printerName && (
-              <div className={styles.ev}>
+            {recentActivity.map(ev => (
+              <div key={ev.key} className={styles.ev}>
                 <div className={styles.dot} />
                 <div className={styles.et}>
-                  <div className={styles.a}>
-                    {t('spoolDetail.loadedOn', { printer: s.printerName })}
-                    {s.amsSlot ? ` · ${t('spoolDetail.slot', { slot: s.amsSlot })}` : ''}
-                  </div>
-                  <div className={styles.b}>{formatRelativeTime(s.lastScannedAt)}</div>
-                </div>
-              </div>
-            )}
-            {printJobs.map(job => (
-              <div key={job.id} className={styles.ev}>
-                <div className={styles.dot} />
-                <div className={styles.et}>
-                  <div className={styles.a}>
-                    {t('spoolDetail.usedOnPrinter', {
-                      grams: Math.round(job.gramsUsed),
-                      printer: job.printerName ?? t('spoolDetail.unknownPrinter'),
-                    })}
-                  </div>
-                  <div className={styles.b}>{formatRelativeTime(job.finishedAt ?? job.startedAt)}</div>
+                  <div className={styles.a}>{ev.title}</div>
+                  <div className={styles.b}>{ev.when}</div>
                 </div>
               </div>
             ))}
-            <div className={styles.ev}>
-              <div className={styles.dot} />
-              <div className={styles.et}>
-                <div className={styles.a}>{t('spoolDetail.addedToInventory')}</div>
-                <div className={styles.b}>{new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div>
-              </div>
-            </div>
           </div>
         </div>
         <div className={styles.dwact}>
