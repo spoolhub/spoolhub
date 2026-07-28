@@ -32,7 +32,7 @@ describe('PrintHistoryList', () => {
 
   it('spool view (showSpool=false) shows just the used grams, no spool link', () => {
     renderList([makeJob()])
-    expect(screen.getByText(/15\.0g/)).toBeInTheDocument()
+    expect(screen.getByText(/15\.00g/)).toBeInTheDocument()
     expect(screen.getByText(/used/i)).toBeInTheDocument()
     expect(screen.getByText('Bracket_v2')).toBeInTheDocument()
     expect(screen.queryByRole('link')).toBeNull()
@@ -74,7 +74,7 @@ describe('PrintHistoryList', () => {
       filamentDeducted: false,
       finishedAt: null,
     })])
-    expect(screen.getByText(/~13\.3g/)).toBeInTheDocument()
+    expect(screen.getByText(/~13\.26g/)).toBeInTheDocument()
     expect(screen.getByText(/will use/i)).toBeInTheDocument()
   })
 
