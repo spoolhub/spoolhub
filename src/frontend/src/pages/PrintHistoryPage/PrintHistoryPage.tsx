@@ -285,6 +285,7 @@ export default function PrintHistoryPage() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial page fetch
     void loadJobs()
   }, [loadJobs])
 
@@ -301,15 +302,10 @@ export default function PrintHistoryPage() {
     }
   }, [])
 
-  // Poll while printing, and briefly after finish so "will use" flips to "used".
+  // Poll while printing, and while a finished job still awaits filament deduction.
   const needsPoll = useMemo(() => {
-    const now = Date.now()
-    return jobs.some(j => {
-      if (isInProgress(j)) return true
-      if (j.status !== 'finished' || j.filamentDeducted) return false
-      if (!j.finishedAt) return true
-      return now - new Date(j.finishedAt).getTime() < 120_000
-    })
+    return jobs.some(j =>
+      isInProgress(j) || (j.status === 'finished' && !j.filamentDeducted))
   }, [jobs])
 
   useEffect(() => {
