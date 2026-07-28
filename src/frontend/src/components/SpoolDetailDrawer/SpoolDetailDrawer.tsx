@@ -146,10 +146,14 @@ export default function SpoolDetailDrawer({ spool, printers, onClose, onUpdated,
                 const filamentGrams = (j.filaments ?? [])
                   .filter(f => f.spoolId === spool.id)
                   .reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
-                // Prefer this spool's tray share; fall back to job total only for legacy single-spool rows.
+                // Prefer this spool's tray share from PrintJobFilaments.
+                // Never show the whole-plate job.gramsUsed when other trays also used filament.
+                const multiTray = (j.filaments ?? []).filter(f => (f.gramsUsed || 0) > 0).length > 1
+                  || [j.tray1Active, j.tray2Active, j.tray3Active, j.tray4Active, j.extraActive]
+                    .filter(Boolean).length > 1
                 const gramsUsed = filamentGrams > 0
                   ? filamentGrams
-                  : (j.spoolId === spool.id ? j.gramsUsed : 0)
+                  : (!multiTray && j.spoolId === spool.id ? j.gramsUsed : 0)
                 return { ...j, gramsUsed }
               })
               .filter(j => j.gramsUsed > 0)

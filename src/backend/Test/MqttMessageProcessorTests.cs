@@ -26,6 +26,19 @@ public class MqttMessageProcessorTests
         var amsSync = new AmsMqttSyncService(_printerRepo, _spoolRepo, printerNotifier, NullLogger<AmsMqttSyncService>.Instance);
         _statusService.GetAmsTraysUsed(Arg.Any<Guid>()).Returns(Array.Empty<int>());
         _statusService.GetAmsMapping(Arg.Any<Guid>()).Returns(Array.Empty<int>());
+
+        // Finish deduction uses atomic DeductWeightAsync — mirror real inventory math on mocks.
+        _spoolRepo.DeductWeightAsync(Arg.Any<Guid>(), Arg.Any<float>())
+            .Returns(async call =>
+            {
+                var id = call.ArgAt<Guid>(0);
+                var grams = call.ArgAt<float>(1);
+                var spool = await _spoolRepo.GetByIdAsync(id);
+                if (spool is null) return null;
+                spool.CurrentWeightG = Math.Max(0, spool.CurrentWeightG - grams);
+                return spool;
+            });
+
         _sut = new MqttMessageProcessor(
             _spoolRepo, _printJobRepo, _printerRepo, _statusService, _statusPusher,
             _activity, _ftpService, _gcodeParser, _cloudTaskService, amsSync,
@@ -705,7 +718,8 @@ public class MqttMessageProcessorTests
         Assert.Contains(job.Filaments, f =>
             f.SlotIndex == 3 && f.SpoolId == null && f.ColorHex == "#FFFFFF"
             && Math.Abs(f.GramsUsed - 0.14f) < 0.001f);
-        Assert.True(Math.Abs(job.GramsUsed - 0.38f) < 0.001f); // only linked tray deducted
+        // Job total = all tray plan grams; inventory only moves for linked spools.
+        Assert.True(Math.Abs(job.GramsUsed - 0.85f) < 0.001f);
         Assert.True(Math.Abs(tray3Spool.CurrentWeightG - (1000f - 0.38f)) < 0.001f);
     }
 

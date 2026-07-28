@@ -510,25 +510,22 @@ public class MqttMessageProcessor(
         var amsRemain = ParseAmsRemain(printerId, print);
 
         float? grams = null;
-        IReadOnlyList<AmsTrayDeduction>? trayDeductions = null;
         var printerForAms = await printerRepository.GetByIdAsync(printerId);
         if (printerForAms?.HasAms == true)
         {
             if (TryParseTrayNowIndex(print, out var finishTray))
                 statusService.TrackAmsTrayUsed(printerId, finishTray);
 
-            // Printers.TrayNSpoolId is the source of truth for which spool each tray deducts.
-            // Filament rows are only a backup if MQTT cleared a tray link at FINISH.
+            // Printer tray columns + job filament SpoolIds decide which spool each tray deducts.
             var traySpoolMap = CaptureTraySpoolMap(printerForAms, jobToClose);
 
-            // Only lock in cloud/slice tray grams on a successful FINISH.
-            // On FAILED/CANCELLED the plan is not "used" — ClearPredictedTrayUsage clears weights.
+            // Persist cloud/slice tray grams onto the PrintJob before close so finish
+            // deduction reads Tray*Active / Tray*Weight from the job itself.
             var trayGrams = await TryResolveSlicerTrayGramsAsync(
                 printerId, printerForAms, bestName ?? jobToClose.GcodeFileName, mqttTaskId,
                 forActivePrint: false, jobToClose);
 
-            // If cloud/FTP missed this print, use grams already stored on the PrintJob row
-            // (Tray*Weight / filaments from mid-print estimate).
+            // If cloud/FTP missed this print, use grams already stored on the PrintJob row.
             if (trayGrams.Count == 0)
                 trayGrams = CollectJobTrayGrams(jobToClose);
 
@@ -537,20 +534,19 @@ public class MqttMessageProcessor(
                 if (trayGrams.Count > 0)
                 {
                     await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, trayGrams, traySpoolMap);
-                    trayDeductions = await BuildTrayDeductionsAsync(trayGrams, traySpoolMap);
-                    // Activity / job total = planned tray sum. Never fall back to dumping the
-                    // whole plate onto the primary spool when per-tray grams exist.
-                    if (trayDeductions.Count > 0)
-                        grams = trayDeductions.Sum(d => d.Grams);
-                    else
-                        grams = trayGrams.Values.Where(g => g > 0).Sum();
+                    // Activity / job total = planned tray sum (not a single-spool dump).
+                    grams = trayGrams.Values.Where(g => g > 0).Sum();
                 }
                 else
                 {
-                    // Fall back to AMS remain % deltas per tray.
-                    trayDeductions = await TryResolveAmsTrayDeductionsAsync(printerId, printerForAms, amsRemain);
+                    // Fall back to AMS remain % deltas per tray — write onto the job, then deduct from job.
+                    var trayDeductions = await TryResolveAmsTrayDeductionsAsync(printerId, printerForAms, amsRemain);
                     if (trayDeductions.Count > 0)
+                    {
+                        var remainGrams = trayDeductions.ToDictionary(d => d.TrayIndex, d => d.Grams);
+                        await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, remainGrams, traySpoolMap);
                         grams = trayDeductions.Sum(d => d.Grams);
+                    }
 
                     // Fall back to total grams (cloud weight / FTP gcode mm) — single-spool only.
                     if (grams is null)
@@ -563,7 +559,7 @@ public class MqttMessageProcessor(
             grams = await ResolveGramsAsync(printerId, bestName, mqttTaskId);
         }
 
-        await ClosePrintJobAsync(jobToClose, printerId, closeState, grams, bestName, mqttTaskId, trayDeductions);
+        await ClosePrintJobAsync(jobToClose, printerId, closeState, grams, bestName, mqttTaskId);
 
         // Clear the stored filename once the job ends so the next print starts clean
         var clearedStatus = status with { SubtaskName = null };
@@ -1501,24 +1497,26 @@ public class MqttMessageProcessor(
     }
 
     /// <summary>
-    /// Live <see cref="Printer"/> tray columns (<c>Tray1SpoolId</c>… / Extra) are the source of
-    /// truth for finish deductions. Filament rows only fill gaps if a tray link was cleared.
+    /// Spool assignment for finish deduction: prefer <see cref="PrintJobFilament.SpoolId"/>
+    /// already stored on the print job, then fall back to live printer tray columns.
     /// </summary>
     private static Dictionary<int, Guid> CaptureTraySpoolMap(Printer printer, PrintJob job)
     {
         var map = new Dictionary<int, Guid>();
-        foreach (var trayIndex in new[] { 0, 1, 2, 3, 254 })
-        {
-            var id = GetTraySpoolId(printer, trayIndex);
-            if (id is Guid spoolId)
-                map[trayIndex] = spoolId;
-        }
 
         foreach (var f in job.Filaments)
         {
             if (f.SpoolId is not Guid sid) continue;
             if (f.SlotIndex is < 0 and not 254) continue;
-            map.TryAdd(f.SlotIndex, sid);
+            map[f.SlotIndex] = sid;
+        }
+
+        foreach (var trayIndex in new[] { 0, 1, 2, 3, 254 })
+        {
+            if (map.ContainsKey(trayIndex)) continue;
+            var id = GetTraySpoolId(printer, trayIndex);
+            if (id is Guid spoolId)
+                map[trayIndex] = spoolId;
         }
 
         return map;
@@ -1940,8 +1938,7 @@ public class MqttMessageProcessor(
         string gcodeState,
         float? grams,
         string? fileName,
-        string? taskId = null,
-        IReadOnlyList<AmsTrayDeduction>? trayDeductions = null)
+        string? taskId = null)
     {
         var now = DateTime.UtcNow;
 
@@ -1959,164 +1956,22 @@ public class MqttMessageProcessor(
             job.TaskId = taskId;
 
         Domain.Models.Spool? spool = null;
-        if (gcodeState == "FINISH" && !job.FilamentDeducted
-            && trayDeductions is { Count: > 0 })
+        if (gcodeState == "FINISH" && !job.FilamentDeducted)
         {
-            job.GramsUsed = trayDeductions.Sum(d => d.Grams);
-            job.FilamentDeducted = true;
-            job.EstimatedGrams ??= job.GramsUsed;
-
-            // Primary spool = the tray that used the most filament (UI/history still has one SpoolId).
-            var primary = trayDeductions.OrderByDescending(d => d.Grams).First();
-            job.SpoolId = primary.SpoolId;
-            spool = primary.Spool;
-
-            // Keep color snapshots for every planned tray — not only trays that had a linked
-            // spool to deduct. Otherwise Print History falls back to the primary (e.g. red)
-            // icon for T1/T3/T4 when only one tray was linked.
-            var priorBySlot = job.Filaments
-                .Where(f => f.SlotIndex >= 0 || f.SlotIndex == 254)
-                .GroupBy(f => f.SlotIndex)
-                .ToDictionary(g => g.Key, g => g.First());
-            var deductionByTray = trayDeductions.ToDictionary(d => d.TrayIndex);
-
-            var traySlots = new SortedSet<int>();
-            foreach (var t in EnumerateActiveJobTrays(job))
-                traySlots.Add(t);
-            foreach (var d in trayDeductions)
-                traySlots.Add(d.TrayIndex);
-
-            job.Filaments.Clear();
-            foreach (var trayIndex in traySlots)
-            {
-                if (deductionByTray.TryGetValue(trayIndex, out var deduction))
-                {
-                    await DeductFromSpoolAsync(deduction.SpoolId, deduction.Grams);
-                    MarkJobTrayActive(job, deduction.TrayIndex);
-                    SetJobTrayWeight(job, deduction.TrayIndex, deduction.Grams);
-                    job.Filaments.Add(new PrintJobFilament
-                    {
-                        Id = Guid.NewGuid(),
-                        PrintJobId = job.Id,
-                        SpoolId = deduction.SpoolId,
-                        ColorName = deduction.Spool.ColorName,
-                        ColorHex = deduction.Spool.ColorHex,
-                        Material = deduction.Spool.Material,
-                        GramsUsed = deduction.Grams,
-                        SlotIndex = deduction.TrayIndex,
-                    });
-                    continue;
-                }
-
-                priorBySlot.TryGetValue(trayIndex, out var prior);
-                var slotGrams = GetJobTrayWeight(job, trayIndex) ?? prior?.GramsUsed ?? 0f;
-                if (slotGrams <= 0) continue;
-
-                job.Filaments.Add(new PrintJobFilament
-                {
-                    Id = Guid.NewGuid(),
-                    PrintJobId = job.Id,
-                    SpoolId = prior?.SpoolId,
-                    ColorName = prior?.ColorName,
-                    ColorHex = prior?.ColorHex,
-                    Material = prior?.Material,
-                    GramsUsed = slotGrams,
-                    SlotIndex = trayIndex,
-                });
-            }
-        }
-        else if (gcodeState == "FINISH" && grams.HasValue && !job.FilamentDeducted)
-        {
-            // Single-spool / no per-tray deduction list. Never dump a multi-tray plate
-            // total onto one primary spool — deduct each tray's assigned spool instead.
+            // Inventory comes only from this PrintJob row: active trays + Tray*Weight /
+            // filament grams, mapped to the spool assigned on the job (else printer tray).
+            // Never dump the plate total onto the primary spool.
             var printer = await printerRepository.GetByIdAsync(printerId);
-            var map = printer is not null ? CaptureTraySpoolMap(printer, job) : new Dictionary<int, Guid>();
+            spool = await DeductInventoryFromPrintJobAsync(job, printer);
 
-            // Ensure filament rows exist for every active tray with weight.
-            if (job.Filaments.Count == 0 && printer is not null)
-            {
-                foreach (var trayIndex in EnumerateActiveJobTrays(job))
-                {
-                    var slotGrams = GetJobTrayWeight(job, trayIndex) ?? 0f;
-                    if (slotGrams <= 0) continue;
-                    Domain.Models.Spool? traySpool = null;
-                    if (map.TryGetValue(trayIndex, out var sid))
-                        traySpool = await spoolRepository.GetByIdAsync(sid);
-                    var (mqttColorName, mqttColorHex, mqttMaterial) = GetTrayMqttHint(printer, trayIndex);
-                    job.Filaments.Add(new PrintJobFilament
-                    {
-                        Id = Guid.NewGuid(),
-                        PrintJobId = job.Id,
-                        SpoolId = traySpool?.Id,
-                        ColorName = traySpool?.ColorName ?? mqttColorName,
-                        ColorHex = traySpool?.ColorHex ?? mqttColorHex,
-                        Material = traySpool?.Material ?? mqttMaterial,
-                        GramsUsed = slotGrams,
-                        SlotIndex = trayIndex,
-                    });
-                }
-            }
-
-            // Attach any missing spool links from the printer tray map, then deduct each.
-            foreach (var f in job.Filaments)
-            {
-                if (f.SpoolId is not null || !map.TryGetValue(f.SlotIndex, out var sid)) continue;
-                var linked = await spoolRepository.GetByIdAsync(sid);
-                if (linked is null) continue;
-                f.SpoolId = linked.Id;
-                f.ColorName ??= linked.ColorName;
-                f.ColorHex ??= linked.ColorHex;
-                f.Material ??= linked.Material;
-            }
-
-            // Deduct every filament row that has a spool — one tray → one spool → its grams.
-            var deducted = 0f;
-            Domain.Models.Spool? heaviest = null;
-            var heaviestGrams = -1f;
-            foreach (var f in job.Filaments.Where(f => f.GramsUsed > 0 && f.SpoolId is not null)
-                         .OrderBy(f => f.SlotIndex))
-            {
-                var updated = await DeductFromSpoolAsync(f.SpoolId, f.GramsUsed);
-                if (updated is null) continue;
-                deducted += f.GramsUsed;
-                if (f.GramsUsed > heaviestGrams)
-                {
-                    heaviestGrams = f.GramsUsed;
-                    heaviest = updated;
-                }
-            }
-
-            var multiTray = EnumerateActiveJobTrays(job).Count() > 1
-                            || job.Filaments.Count(f => f.GramsUsed > 0) > 1;
-
-            if (deducted > 0)
-            {
-                job.GramsUsed = deducted;
-                job.SpoolId = heaviest?.Id ?? job.SpoolId;
-                spool = heaviest;
-            }
-            else if (!multiTray)
+            // Legacy single-spool jobs with no tray columns still use the plate total.
+            if (!job.FilamentDeducted && grams.HasValue && grams.Value > 0)
             {
                 job.GramsUsed = grams.Value;
                 spool = await DeductFromSpoolAsync(job.SpoolId, grams.Value);
+                job.FilamentDeducted = true;
+                job.EstimatedGrams ??= job.GramsUsed;
             }
-            else
-            {
-                job.GramsUsed = job.Filaments.Where(f => f.GramsUsed > 0).Sum(f => f.GramsUsed);
-                if (job.GramsUsed <= 0)
-                {
-                    job.GramsUsed = EnumerateActiveJobTrays(job)
-                        .Select(t => GetJobTrayWeight(job, t) ?? 0f)
-                        .Where(g => g > 0)
-                        .DefaultIfEmpty(grams.Value)
-                        .Sum();
-                }
-                if (job.SpoolId.HasValue)
-                    spool = await spoolRepository.GetByIdAsync(job.SpoolId.Value);
-            }
-
-            job.FilamentDeducted = true;
-            job.EstimatedGrams ??= job.GramsUsed;
         }
         else if (gcodeState == "FINISH" && job.FilamentDeducted)
         {
@@ -2264,26 +2119,144 @@ public class MqttMessageProcessor(
         }
     }
 
+    /// <summary>
+    /// On FINISH inventory deduction (source of truth):
+    /// 1. PrintJob Tray*Active → which trays were used
+    /// 2. PrintJob Tray*Weight → grams to subtract
+    /// 3. Printer Tray*SpoolId → which spool is loaded in that tray
+    /// Then subtract each tray's weight from that tray's spool.
+    /// </summary>
+    private async Task<Domain.Models.Spool?> DeductInventoryFromPrintJobAsync(PrintJob job, Printer? printer)
+    {
+        if (printer is null)
+        {
+            logger.LogWarning("Finish deduct job {JobId}: printer missing — cannot map trays to spools", job.Id);
+            return null;
+        }
+
+        // Snapshot filament color hints before we rebuild rows (optional UI only).
+        var priorBySlot = job.Filaments
+            .Where(f => f.SlotIndex >= 0 || f.SlotIndex == 254)
+            .GroupBy(f => f.SlotIndex)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        // 1) Active trays on the PrintJob row.
+        var activeTrays = EnumerateActiveJobTrays(job).ToList();
+        if (activeTrays.Count == 0)
+        {
+            logger.LogWarning(
+                "Finish deduct job {JobId}: no Tray*Active flags — skipping inventory deduction",
+                job.Id);
+            return null;
+        }
+
+        // Deduct FIRST (atomic weight updates) before mutating the job graph so filament
+        // Clear()/SaveChanges cannot roll back spool weight writes.
+        var deductedRows = new List<(int Tray, float Grams, Domain.Models.Spool? Spool, Guid? SpoolId)>();
+        foreach (var trayIndex in activeTrays.OrderBy(t => t))
+        {
+            // 2) Grams from PrintJob Tray*Weight.
+            var grams = GetJobTrayWeight(job, trayIndex) ?? 0f;
+            if (grams <= 0)
+            {
+                logger.LogWarning(
+                    "Finish deduct job {JobId} tray {Tray}: Active but TrayWeight is empty — skip",
+                    job.Id, trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}");
+                continue;
+            }
+
+            // 3) Spool from Printer tray assignment (loaded AMS slot).
+            var spoolId = GetTraySpoolId(printer, trayIndex);
+            Domain.Models.Spool? traySpool = null;
+            if (spoolId is Guid sid)
+            {
+                traySpool = await DeductFromSpoolAsync(sid, grams);
+                if (traySpool is null)
+                    logger.LogWarning(
+                        "Finish deduct job {JobId} tray {Tray}: spool {SpoolId} not found",
+                        job.Id, trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}", sid);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Finish deduct job {JobId} tray {Tray}: Printer has no TraySpoolId — {Grams:F2}g not subtracted",
+                    job.Id, trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}", grams);
+            }
+
+            deductedRows.Add((trayIndex, grams, traySpool, spoolId));
+            logger.LogInformation(
+                "Finish deduct job {JobId}: PrintJob.{Tray}Active + TrayWeight={Grams:F2}g → Printer spool {SpoolId}",
+                job.Id,
+                trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}",
+                grams,
+                spoolId);
+        }
+
+        if (deductedRows.Count == 0)
+            return null;
+
+        // Rebuild filament snapshot rows for History / spool drawer (per-tray grams + spool).
+        job.Filaments.Clear();
+        Domain.Models.Spool? heaviest = null;
+        var heaviestGrams = -1f;
+        var total = 0f;
+
+        foreach (var (trayIndex, grams, traySpool, spoolId) in deductedRows)
+        {
+            priorBySlot.TryGetValue(trayIndex, out var prior);
+            var (mqttColorName, mqttColorHex, mqttMaterial) = GetTrayMqttHint(printer, trayIndex);
+
+            job.Filaments.Add(new PrintJobFilament
+            {
+                Id = Guid.NewGuid(),
+                PrintJobId = job.Id,
+                SpoolId = traySpool?.Id ?? spoolId,
+                ColorName = traySpool?.ColorName ?? prior?.ColorName ?? mqttColorName,
+                ColorHex = traySpool?.ColorHex ?? prior?.ColorHex ?? mqttColorHex,
+                Material = traySpool?.Material ?? prior?.Material ?? mqttMaterial,
+                GramsUsed = grams,
+                SlotIndex = trayIndex,
+            });
+
+            total += grams;
+            if (traySpool is not null && grams > heaviestGrams)
+            {
+                heaviestGrams = grams;
+                heaviest = traySpool;
+            }
+        }
+
+        job.GramsUsed = total;
+        job.FilamentDeducted = true;
+        job.EstimatedGrams ??= total;
+        if (heaviest is not null)
+            job.SpoolId = heaviest.Id;
+        else if (deductedRows.FirstOrDefault(r => r.SpoolId is not null).SpoolId is Guid primaryId)
+            job.SpoolId = primaryId;
+
+        return heaviest ?? (job.SpoolId is Guid id ? await spoolRepository.GetByIdAsync(id) : null);
+    }
+
     private async Task<Domain.Models.Spool?> DeductFromSpoolAsync(Guid? spoolId, float grams)
     {
         if (spoolId == null)
         {
-            logger.LogWarning("Print finished but no spool linked to job — skipping deduction");
+            logger.LogWarning("Print finished but no spool linked to tray — skipping deduction");
             return null;
         }
 
-        var spool = await spoolRepository.GetByIdAsync(spoolId.Value);
-        if (spool == null)
+        if (grams <= 0) return await spoolRepository.GetByIdAsync(spoolId.Value);
+
+        var updated = await spoolRepository.DeductWeightAsync(spoolId.Value, grams);
+        if (updated is null)
         {
             logger.LogWarning("Linked spool {SpoolId} not found — skipping deduction", spoolId);
             return null;
         }
 
-        spool.CurrentWeightG = Math.Max(0, spool.CurrentWeightG - grams);
-        await spoolRepository.UpdateAsync(spool);
         logger.LogInformation("Deducted {Grams}g from spool {SpoolId}. Remaining: {Weight}g",
-            grams, spool.Id, spool.CurrentWeightG);
-        return spool;
+            grams, updated.Id, updated.CurrentWeightG);
+        return updated;
     }
 
     private async Task<float?> ResolveGramsAsync(Guid printerId, string? fileName, string? mqttTaskId = null)

@@ -18,9 +18,10 @@ public class SpoolRepository(FilamentDbContext db) : ISpoolRepository
 
     public async Task<Spool?> GetByIdAsync(Guid id)
     {
+        // Do not Include PrintJobs — finish deduction SaveChanges used to cascade stale
+        // job graphs and roll back / skip CurrentWeightG updates.
         return await db.Spools
             .Include(s => s.NfcTags)
-            .Include(s => s.PrintJobs)
             .FirstOrDefaultAsync(s => s.Id == id);
     }
 
@@ -58,13 +59,49 @@ public class SpoolRepository(FilamentDbContext db) : ISpoolRepository
 
     public async Task<Spool> UpdateAsync(Spool spool)
     {
-        db.Spools.Update(spool);
-        await db.SaveChangesAsync();
-        db.Entry(spool).State = EntityState.Detached;
+        // Scalar-only update: never cascade to PrintJobs/NfcTags.
+        var existing = await db.Spools.FirstOrDefaultAsync(s => s.Id == spool.Id);
+        if (existing is null)
+        {
+            db.Spools.Add(spool);
+            await db.SaveChangesAsync();
+        }
+        else if (!ReferenceEquals(existing, spool))
+        {
+            db.Entry(existing).CurrentValues.SetValues(spool);
+            await db.SaveChangesAsync();
+        }
+        else
+        {
+            await db.SaveChangesAsync();
+        }
+
         return await db.Spools
             .AsNoTracking()
             .Include(s => s.NfcTags)
             .FirstAsync(s => s.Id == spool.Id);
+    }
+
+    public async Task<Spool?> DeductWeightAsync(Guid spoolId, float grams)
+    {
+        if (grams <= 0)
+            return await db.Spools.AsNoTracking().Include(s => s.NfcTags)
+                .FirstOrDefaultAsync(s => s.Id == spoolId);
+
+        // ExecuteUpdate bypasses the change tracker so concurrent PrintJob filament
+        // edits cannot roll back / skip the weight write.
+        var rows = await db.Spools
+            .Where(s => s.Id == spoolId)
+            .ExecuteUpdateAsync(s => s.SetProperty(
+                x => x.CurrentWeightG,
+                x => x.CurrentWeightG <= grams ? 0f : x.CurrentWeightG - grams));
+
+        if (rows == 0) return null;
+
+        return await db.Spools
+            .AsNoTracking()
+            .Include(s => s.NfcTags)
+            .FirstOrDefaultAsync(s => s.Id == spoolId);
     }
 
     public async Task SetActiveAsync(Guid spoolId, bool isActive, bool clearStockLocation = false, string? stockLocation = null)
