@@ -47,7 +47,12 @@ function ContextLine({ activity, accentColor, accentBg }: {
     return (
       <>
         <span className={styles.printerName}>{activity.resourceName}</span>
-        <ActivityPrintLoadDetail snap={snap} accentColor={accentColor} accentBg={accentBg} />
+        <ActivityPrintLoadDetail
+          snap={snap}
+          accentColor={accentColor}
+          accentBg={accentBg}
+          gramsMode={activity.eventType === 'PrintCompleted' ? 'used' : 'planned'}
+        />
       </>
     )
   }

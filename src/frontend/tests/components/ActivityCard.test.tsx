@@ -99,15 +99,22 @@ describe('ActivityCard flat — print completed (new design)', () => {
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
   })
 
-  it('shows spool brand and material in line 2', () => {
+  it('shows tray used grams and remaining in line 2', () => {
     renderFlat(makeActivity({
       eventType: 'PrintCompleted',
       resourceName: 'Bambu X1C',
       description: 'Bracket_v2.3mf — 15.3g used',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 600 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 600,
+        gramsUsed: 15.3,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, colorHex: '#E8E8E8', plannedGrams: 15.3, usedGrams: 15.3, weight: 600, isActive: true,
+        }],
+      },
     }))
-    expect(screen.getByText('Bambu Lab')).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('15.3g')).toBeInTheDocument()
+    expect(screen.getByText('600g')).toBeInTheDocument()
   })
 
   it('shows grams used badge from description', () => {
@@ -115,7 +122,13 @@ describe('ActivityCard flat — print completed (new design)', () => {
       eventType: 'PrintCompleted',
       resourceName: 'Bambu X1C',
       description: 'Bracket_v2.3mf — 15.3g used',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 600 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 600,
+        gramsUsed: 15.3,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, colorHex: '#E8E8E8', usedGrams: 15.3, weight: 600, isActive: true,
+        }],
+      },
     }))
     expect(screen.getByText('15.3g')).toBeInTheDocument()
     expect(screen.getByText('used')).toBeInTheDocument()
@@ -138,15 +151,22 @@ describe('ActivityCard flat — print started (new design)', () => {
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
   })
 
-  it('shows spool info in line 2', () => {
+  it('shows tray planned grams with ~ in line 2', () => {
     renderFlat(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Bambu X1C',
       description: 'printing - Bracket_v2.3mf',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8',
+          material: 'PLA', weight: 800, plannedGrams: 12, isActive: true,
+        }],
+      },
     }))
-    expect(screen.getByText('Bambu Lab')).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.getByText('800g')).toBeInTheDocument()
   })
 
   it('shows Printing badge and stripped file name in line 3', () => {
@@ -167,14 +187,19 @@ describe('ActivityCard flat — print started (new design)', () => {
     expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
   })
 
-  it('shows spool weight left in line 2', () => {
+  it('shows remaining spool weight next to planned grams', () => {
     renderFlat(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Bambu X1C',
       description: 'printing - Bracket_v2.3mf',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, colorHex: '#E8E8E8', weight: 800, plannedGrams: 12, isActive: true,
+        }],
+      },
     }))
-    expect(screen.getByText('800g left')).toBeInTheDocument()
+    expect(screen.getByText('800g')).toBeInTheDocument()
   })
 
   it('does not show used weight badge', () => {
@@ -252,15 +277,20 @@ describe('ActivityCard flat — print resumed (new design)', () => {
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
   })
 
-  it('shows spool info in line 2', () => {
+  it('shows tray planned grams in line 2', () => {
     renderFlat(makeActivity({
       eventType: 'PrintResumed',
       resourceName: 'Bambu X1C',
       description: 'resumed Bracket_v2.3mf',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, colorHex: '#E8E8E8', plannedGrams: 12, weight: 800, isActive: true,
+        }],
+      },
     }))
-    expect(screen.getByText('Bambu Lab')).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
   })
 
   it('shows file name in line 3 with prefix stripped', () => {
@@ -285,15 +315,20 @@ describe('ActivityCard flat — print failed (new design)', () => {
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
   })
 
-  it('shows spool info in line 2', () => {
+  it('shows tray planned grams in line 2', () => {
     renderFlat(makeActivity({
       eventType: 'PrintFailed',
       resourceName: 'Bambu X1C',
       description: 'failed: Bracket_v2.3mf',
-      snapshot: { brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800 },
+      snapshot: {
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
+        loadedSpools: [{
+          slot: 0, isLoaded: true, colorHex: '#E8E8E8', plannedGrams: 12, weight: 800, isActive: true,
+        }],
+      },
     }))
-    expect(screen.getByText('Bambu Lab')).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
   })
 
   it('shows file name in line 3 with prefix stripped', () => {
@@ -394,38 +429,74 @@ describe('ActivityCard row — single line (activity log)', () => {
       resourceName: 'Bambu X1C',
       description: 'printing - Bracket_v2.3mf',
       snapshot: {
-        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800, estimatedMins: 135,
+        brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
+        estimatedMins: 135, estimatedGrams: 12,
         hasAms: false,
-        loadedSpools: [{ slot: 0, brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800, isActive: true }],
+        loadedSpools: [{
+          slot: 0, isLoaded: true, brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8',
+          material: 'PLA', weight: 800, plannedGrams: 12, isActive: true,
+        }],
       },
     }))
     expect(screen.getByText('Print started')).toBeInTheDocument()
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
-    expect(screen.getByText(/loaded with/i)).toBeInTheDocument()
-    expect(screen.getByText('Bambu Lab')).toBeInTheDocument()
-    expect(screen.getByText('800g left')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.getByText('800g')).toBeInTheDocument()
     expect(screen.getByText('2h 15m')).toBeInTheDocument()
     expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
   })
 
-  it('shows AMS spool icons and materials without names', () => {
+  it('shows AMS trays with planned grams and separators on print started', () => {
     renderRow(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Garage A1',
       description: 'printing - part.3mf',
       snapshot: {
-        brand: 'Polymaker', colorName: 'White', colorHex: '#fff', material: 'PLA', weight: 800, estimatedMins: 60,
+        brand: 'Polymaker', colorName: 'White', colorHex: '#fff', material: 'PLA', weight: 800,
+        estimatedMins: 60, estimatedGrams: 12.38,
         hasAms: true,
         loadedSpools: [
-          { slot: 0, colorHex: '#fff', material: 'PLA', isActive: true },
-          { slot: 1, colorHex: '#000', material: 'PETG', isActive: false },
+          { slot: 0, isLoaded: true, colorHex: '#fff', plannedGrams: 12, weight: 1000, isActive: true },
+          { slot: 1, isLoaded: false },
+          { slot: 2, isLoaded: true, colorHex: '#c52c18', plannedGrams: 0.38, weight: 988, isActive: false },
+          { slot: 3, isLoaded: false },
         ],
       },
     }))
-    expect(screen.getByText(/loaded with/i)).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
-    expect(screen.getByText('PETG')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.getByText('T3')).toBeInTheDocument()
+    expect(screen.getByText('~0.38g')).toBeInTheDocument()
+    expect(screen.getAllByText('|').length).toBe(3)
     expect(screen.queryByText('Polymaker')).not.toBeInTheDocument()
+  })
+
+  it('shows used tray grams without ~ on print completed', () => {
+    renderRow(makeActivity({
+      eventType: 'PrintCompleted',
+      resourceName: 'Garage A1',
+      description: 'part.3mf — 12.38g used',
+      snapshot: {
+        hasAms: true,
+        gramsUsed: 12.38,
+        durationMins: 45,
+        printFileName: 'part.3mf',
+        loadedSpools: [
+          { slot: 0, isLoaded: true, colorHex: '#fff', plannedGrams: 12, usedGrams: 12, weight: 988, isActive: true },
+          { slot: 1, isLoaded: false },
+          { slot: 2, isLoaded: true, colorHex: '#c52c18', plannedGrams: 0.38, usedGrams: 0.38, weight: 987.62, isActive: false },
+          { slot: 3, isLoaded: false },
+        ],
+      },
+    }))
+    expect(screen.getByText('Print completed!')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('12g')).toBeInTheDocument()
+    expect(screen.queryByText('~12g')).not.toBeInTheDocument()
+    expect(screen.getByText('0.38g')).toBeInTheDocument()
+    expect(screen.queryByText('~0.38g')).not.toBeInTheDocument()
+    expect(screen.getByText('used')).toBeInTheDocument()
   })
 
   it('shows spool scanned with weight and location inline', () => {

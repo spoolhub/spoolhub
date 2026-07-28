@@ -21,6 +21,7 @@ type SpoolSnapshot = {
   colorHex: string
   material: string
   stockLocation?: string
+  currentWeightG?: number
 }
 
 export type SpoolCache = Map<string, SpoolSnapshot>
@@ -54,6 +55,35 @@ function trayToLoaded(
   }
 }
 
+function jobActiveTraySlots(job: PrintJobResponse): number[] {
+  const slots: number[] = []
+  if (job.tray1Active) slots.push(0)
+  if (job.tray2Active) slots.push(1)
+  if (job.tray3Active) slots.push(2)
+  if (job.tray4Active) slots.push(3)
+  if (job.extraActive) slots.push(254)
+  return slots
+}
+
+function pickerTrayForSlot(printer: PrinterResponse, slot: number, activeSpoolId?: string | null): LoadedSpoolSnapshot | null {
+  if (slot === 0) return trayToLoaded(printer.tray1Spool, 0, activeSpoolId)
+  if (slot === 1) return trayToLoaded(printer.tray2Spool, 1, activeSpoolId)
+  if (slot === 2) return trayToLoaded(printer.tray3Spool, 2, activeSpoolId)
+  if (slot === 3) return trayToLoaded(printer.tray4Spool, 3, activeSpoolId)
+  if (slot === 254) return trayToLoaded(printer.extraSpool, 254, activeSpoolId)
+  return null
+}
+
+function spoolIdForPrinterSlot(printer: PrinterResponse | undefined, slot: number): string | null {
+  if (!printer) return null
+  if (slot === 0) return printer.tray1Spool?.id ?? null
+  if (slot === 1) return printer.tray2Spool?.id ?? null
+  if (slot === 2) return printer.tray3Spool?.id ?? null
+  if (slot === 3) return printer.tray4Spool?.id ?? null
+  if (slot === 254) return printer.extraSpool?.id ?? null
+  return null
+}
+
 function printerToLoadedSpools(printer: PrinterResponse, activeSpoolId?: string | null): LoadedSpoolSnapshot[] {
   if (printer.hasAms) {
     return [
@@ -71,10 +101,22 @@ function applyPrinterToSnapshot(
   snap: ActivitySnapshot | null | undefined,
   printer: PrinterResponse,
   activeSpoolId?: string | null,
+  preferredSlots?: number[],
 ): ActivitySnapshot {
-  const loaded = snap?.loadedSpools?.length
-    ? snap.loadedSpools
-    : printerToLoadedSpools(printer, activeSpoolId)
+  const loaded = (() => {
+    if (preferredSlots && preferredSlots.length > 0 && snap?.loadedSpools?.length) {
+      return snap.loadedSpools
+        .filter(s => preferredSlots.includes(s.slot))
+        .sort((a, b) => a.slot - b.slot)
+    }
+    if (snap?.loadedSpools?.length) return snap.loadedSpools
+    if (preferredSlots && preferredSlots.length > 0) {
+      return preferredSlots
+        .map(slot => pickerTrayForSlot(printer, slot, activeSpoolId))
+        .filter((s): s is LoadedSpoolSnapshot => s != null)
+    }
+    return printerToLoadedSpools(printer, activeSpoolId)
+  })()
   const active = loaded.find(s => s.isActive) ?? loaded[0]
   return {
     ...(snap ?? {}),
@@ -89,8 +131,92 @@ function applyPrinterToSnapshot(
   }
 }
 
-function applyJobToSnapshot(a: Activity, job: PrintJobResponse, printer?: PrinterResponse): Activity {
+function filamentGramsSum(job: PrintJobResponse): number {
+  return (job.filaments ?? []).reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
+}
+
+function trayWeightSum(job: PrintJobResponse): number {
+  return (job.tray1Weight ?? 0)
+    + (job.tray2Weight ?? 0)
+    + (job.tray3Weight ?? 0)
+    + (job.tray4Weight ?? 0)
+    + (job.extraWeight ?? 0)
+}
+
+function plannedGramsForSlot(job: PrintJobResponse, slot: number): number | undefined {
+  const trayWeight = slot === 0 ? job.tray1Weight
+    : slot === 1 ? job.tray2Weight
+      : slot === 2 ? job.tray3Weight
+        : slot === 3 ? job.tray4Weight
+          : slot === 254 ? job.extraWeight
+            : null
+  if (trayWeight != null && trayWeight > 0) return trayWeight
+  const filament = (job.filaments ?? []).find(f => f.slotIndex === slot && f.gramsUsed > 0)
+  return filament?.gramsUsed
+}
+
+function usedGramsForSlot(job: PrintJobResponse, slot: number): number | undefined {
+  const grams = (job.filaments ?? [])
+    .filter(f => f.slotIndex === slot)
+    .reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
+  return grams > 0 ? grams : undefined
+}
+
+// Keep activity "will use" consistent with Print History fallbacks.
+function plannedGramsForActivity(job: PrintJobResponse): number | undefined {
+  if (job.estimatedGrams != null && job.estimatedGrams > 0) return job.estimatedGrams
+  const traySum = trayWeightSum(job)
+  if (traySum > 0) return traySum
+  const filamentSum = filamentGramsSum(job)
+  if (filamentSum > 0) return filamentSum
+  return undefined
+}
+
+function applyJobToSnapshot(
+  a: Activity,
+  job: PrintJobResponse,
+  printer: PrinterResponse | undefined,
+  spoolById: SpoolCache,
+): Activity {
   const remainingMins = job.estimatedFinishTime ?? undefined
+  const durationMins = job.finishedAt
+    ? Math.max(0, Math.round((new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()) / 60_000))
+    : undefined
+  const planned = plannedGramsForActivity(job)
+  const used = job.gramsUsed > 0 ? job.gramsUsed : filamentGramsSum(job)
+  const activeSlots = jobActiveTraySlots(job)
+  const slotsToShow = printer?.hasAms ? [0, 1, 2, 3] : (activeSlots.length > 0 ? activeSlots : [0])
+  const bySlotFromSnapshot = new Map((a.snapshot?.loadedSpools ?? []).map(s => [s.slot, s]))
+  const bySlotFromFilaments = new Map((job.filaments ?? [])
+    .filter(f => f.slotIndex >= 0 || f.slotIndex === 254)
+    .map(f => [f.slotIndex, f]))
+
+  // Same tray source as Print History: PrintJob active tray flags.
+  const loadedFromJob = slotsToShow.map(slot => {
+    const snapSlot = bySlotFromSnapshot.get(slot)
+    const filSlot = bySlotFromFilaments.get(slot)
+    const traySlot = printer ? pickerTrayForSlot(printer, slot, job.spoolId) : null
+    const slotSpoolId = filSlot?.spoolId ?? spoolIdForPrinterSlot(printer, slot)
+    const slotSpool = slotSpoolId ? spoolById.get(slotSpoolId) : undefined
+    // DB-only truth: loaded means we have a linked spool id
+    // from PrintJobFilaments (preferred) or Printers.Tray*SpoolId.
+    const isLoaded = !!slotSpoolId
+    return {
+      slot,
+      isLoaded,
+      brand: isLoaded ? (snapSlot?.brand ?? slotSpool?.brand ?? traySlot?.brand) : undefined,
+      colorName: isLoaded ? (snapSlot?.colorName ?? filSlot?.colorName ?? slotSpool?.colorName ?? traySlot?.colorName) : undefined,
+      colorHex: isLoaded ? (snapSlot?.colorHex ?? filSlot?.colorHex ?? slotSpool?.colorHex ?? traySlot?.colorHex) : undefined,
+      material: isLoaded ? (snapSlot?.material ?? filSlot?.material ?? slotSpool?.material ?? traySlot?.material) : undefined,
+      // Remaining grams are from spool table (currentWeightG) for loaded trays.
+      weight: isLoaded ? (slotSpool?.currentWeightG ?? snapSlot?.weight) : undefined,
+      plannedGrams: plannedGramsForSlot(job, slot),
+      usedGrams: usedGramsForSlot(job, slot),
+      isActive: activeSlots.includes(slot) && slot === ((job.filaments ?? [])
+        .filter(f => f.spoolId === job.spoolId && (f.slotIndex >= 0 || f.slotIndex === 254))
+        .sort((a, b) => b.gramsUsed - a.gramsUsed)[0]?.slotIndex ?? activeSlots[0]),
+    } as LoadedSpoolSnapshot
+  })
   const base: ActivitySnapshot = {
     ...(a.snapshot ?? {}),
     brand:         job.spoolBrand     ?? a.snapshot?.brand,
@@ -98,16 +224,22 @@ function applyJobToSnapshot(a: Activity, job: PrintJobResponse, printer?: Printe
     colorHex:      job.spoolColorHex  ?? a.snapshot?.colorHex,
     material:      job.spoolMaterial  ?? a.snapshot?.material,
     estimatedMins: remainingMins      ?? a.snapshot?.estimatedMins,
-    estimatedGrams: job.estimatedGrams ?? a.snapshot?.estimatedGrams,
+    durationMins: durationMins        ?? a.snapshot?.durationMins,
+    estimatedGrams: planned ?? a.snapshot?.estimatedGrams,
     printFileName: job.printFileName  ?? a.snapshot?.printFileName,
-    gramsUsed:     job.gramsUsed      ?? a.snapshot?.gramsUsed,
+    gramsUsed:     used > 0 ? used : a.snapshot?.gramsUsed,
     printerName:   job.printerName    ?? a.snapshot?.printerName,
+    loadedSpools:  loadedFromJob.length > 0 ? loadedFromJob : a.snapshot?.loadedSpools,
   }
   return {
     ...a,
-    snapshot: printer && !a.snapshot?.loadedSpools?.length
-      ? applyPrinterToSnapshot(base, printer, job.spoolId)
-      : base,
+    // Keep Activity aligned with Print History: for print events with a resolved PrintJob,
+    // tray icons come from PrintJob active slots, not from all currently loaded AMS trays.
+    snapshot: loadedFromJob.length > 0
+      ? base
+      : printer
+        ? applyPrinterToSnapshot(base, printer, job.spoolId, activeSlots)
+        : base,
   }
 }
 
@@ -124,7 +256,7 @@ export async function enrichActivities(
   const jobIds   = [...new Set(printEvts.map(a => a.snapshot!.printJobId!))]
   const printerIds = [...new Set(
     activities
-      .filter(a => PRINT_EVENTS.has(a.eventType) && a.resourceId && needsPrintEnrich(a))
+      .filter(a => PRINT_EVENTS.has(a.eventType) && a.resourceId && a.snapshot?.printJobId)
       .map(a => a.resourceId!),
   )]
   const spoolById: SpoolCache = new Map(spoolCache ?? [])
@@ -152,12 +284,46 @@ export async function enrichActivities(
     }),
   ])
 
+  // Ensure spool cache contains spool ids referenced by print-job trays
+  // (job filament slot spool first, printer tray slot fallback).
+  const extraSpoolIds = new Set<string>()
+  for (const a of activities) {
+    if (!PRINT_EVENTS.has(a.eventType) || !a.snapshot?.printJobId) continue
+    const job = jobById.get(a.snapshot.printJobId)
+    if (!job) continue
+    const printer = a.resourceId ? printerById.get(a.resourceId) : undefined
+    const slots = (printer?.hasAms ? [0, 1, 2, 3] : [0])
+    for (const slot of slots) {
+      const fromFilament = (job.filaments ?? []).find(f => f.slotIndex === slot)?.spoolId ?? null
+      const fromPrinter = spoolIdForPrinterSlot(printer, slot)
+      const sid = fromFilament ?? fromPrinter
+      if (sid) extraSpoolIds.add(sid)
+    }
+  }
+  await Promise.all(
+    [...extraSpoolIds]
+      .filter(id => !spoolById.has(id))
+      .map(async id => {
+        try {
+          const s = await spoolsApi.getById(id)
+          spoolById.set(id, {
+            brand: s.brand,
+            colorName: s.colorName,
+            colorHex: s.colorHex,
+            material: s.material,
+            stockLocation: s.stockLocation ?? undefined,
+            currentWeightG: s.currentWeightG,
+          })
+        } catch { /* ignore */ }
+      }),
+  )
+
   return activities.map(a => {
     if (PRINT_EVENTS.has(a.eventType) && a.snapshot?.printJobId) {
       const job = jobById.get(a.snapshot.printJobId)
       if (job) {
         const printer = a.resourceId ? printerById.get(a.resourceId) : undefined
-        return applyJobToSnapshot(a, job, printer)
+        return applyJobToSnapshot(a, job, printer, spoolById)
       }
     }
     if (needsPrintEnrich(a) && a.resourceId) {

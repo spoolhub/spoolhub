@@ -1,4 +1,3 @@
-import { useTranslation } from 'react-i18next'
 import { SpoolIcon } from '@/components/icons'
 import type { ActivitySnapshot, LoadedSpoolSnapshot } from '@/types/activity'
 import styles from '@/components/ActivityCard/ActivityCard.module.css'
@@ -8,35 +7,66 @@ interface Props {
   accentColor: string
   accentBg: string
   leadingSep?: boolean
+  gramsMode?: 'planned' | 'used'
 }
 
 function activeLoadedSpool(loaded: LoadedSpoolSnapshot[]): LoadedSpoolSnapshot | undefined {
   return loaded.find(s => s.isActive) ?? loaded[0]
 }
 
-function uniqueMaterials(loaded: LoadedSpoolSnapshot[]): string[] {
-  return [...new Set(loaded.map(s => s.material).filter(Boolean) as string[])]
+function formatWeight(weight?: number): string | null {
+  if (weight == null || weight <= 0) return null
+  return `${Math.round(weight)}g`
 }
 
-export default function ActivityPrintLoadDetail({ snap, accentColor, accentBg, leadingSep = true }: Props) {
-  const { t } = useTranslation()
+function trayLabel(slot: number): string {
+  if (slot === 254) return 'EXT'
+  return `T${slot + 1}`
+}
+
+function formatGrams(grams?: number): string | null {
+  if (grams == null || grams <= 0) return null
+  const val = grams.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+  return `${val}g`
+}
+
+function formatPlannedGrams(grams?: number): string | null {
+  const val = formatGrams(grams)
+  return val ? `~${val}` : null
+}
+
+export default function ActivityPrintLoadDetail({ snap, leadingSep = true, gramsMode = 'planned' }: Props) {
   const loaded = snap?.loadedSpools ?? []
   const hasAms = snap?.hasAms === true || loaded.length > 1
   const sep = leadingSep ? <span className={styles.flatSep}>·</span> : null
+  const displayGrams = (s: LoadedSpoolSnapshot | undefined): string => {
+    if (gramsMode === 'used') return formatGrams(s?.usedGrams) ?? formatGrams(s?.plannedGrams) ?? '-'
+    return formatPlannedGrams(s?.plannedGrams) ?? '-'
+  }
 
   if (hasAms && loaded.length > 0) {
+    const bySlot = new Map(loaded.map(s => [s.slot, s]))
+    const slots = [0, 1, 2, 3]
     return (
       <>
         {sep}
-        <span className={styles.flatDesc}>{t('activityCard.loadedWith')}</span>
-        <span className={styles.amsIcons}>
-          {loaded.map(s => (
-            <SpoolIcon key={s.slot} color={s.colorHex ?? '#9ca3af'} size={16} />
-          ))}
-        </span>
-        {uniqueMaterials(loaded).map(mat => (
-          <span key={mat} className={styles.flatMat} style={{ color: accentColor, background: accentBg }}>{mat}</span>
-        ))}
+        {slots.map((slot, idx) => {
+          const s = bySlot.get(slot)
+          return (
+            <span key={slot} className={styles.trayLoadChip}>
+              {idx > 0 && <span className={styles.flatSep}>|</span>}
+              <span className={styles.flatDesc}>{trayLabel(slot)}</span>
+              {s?.isLoaded ? (
+                <SpoolIcon color={s.colorHex ?? '#9ca3af'} size={16} />
+              ) : null}
+              <span className={styles.flatWeightSplit}>
+                <span className={styles.flatWeightPrimary}>{displayGrams(s)}</span>
+                <span className={styles.flatWeightSep}>/</span>
+                <span className={styles.flatWeightSecondary}>{formatWeight(s?.weight) ?? '—'}</span>
+              </span>
+            </span>
+          )
+        })}
       </>
     )
   }
@@ -60,19 +90,13 @@ export default function ActivityPrintLoadDetail({ snap, accentColor, accentBg, l
   return (
     <>
       {sep}
-      <span className={styles.flatDesc}>{t('activityCard.loadedWith')}</span>
+      <span className={styles.flatDesc}>{trayLabel(spool.slot)}</span>
       {spool.colorHex && <SpoolIcon color={spool.colorHex} size={16} />}
-      {spool.brand && <span className={styles.flatName}>{spool.brand}</span>}
-      {spool.colorName && <span className={styles.flatColorName}>{spool.colorName}</span>}
-      {spool.material && (
-        <span className={styles.flatMat} style={{ color: accentColor, background: accentBg }}>{spool.material}</span>
-      )}
-      {spool.weight != null && spool.weight > 0 && (
-        <>
-          <span className={styles.flatSep}>·</span>
-          <span className={styles.flatWeight}>{spool.weight}g left</span>
-        </>
-      )}
+      <span className={styles.flatWeightSplit}>
+        <span className={styles.flatWeightPrimary}>{displayGrams(spool)}</span>
+        <span className={styles.flatWeightSep}>/</span>
+        <span className={styles.flatWeightSecondary}>{formatWeight(spool.weight) ?? '—'}</span>
+      </span>
     </>
   )
 }
