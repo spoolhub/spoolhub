@@ -10,7 +10,6 @@ public class SpoolService(
     IActivityService activityService,
     INfcTagService nfcTagService,
     IRealtimeNotifier notifier,
-    IPrintJobRepository printJobRepository,
     IPrinterRepository printerRepository) : ISpoolService
 {
     public async Task<IEnumerable<SpoolResponse>> GetAllAsync()
@@ -236,13 +235,9 @@ public class SpoolService(
 
         if (printerId.HasValue)
         {
-            var activeJob = await printJobRepository.GetActiveByPrinterIdAsync(printerId.Value);
-            if (activeJob is not null && activeJob.SpoolId != spool.Id)
-            {
-                activeJob.SpoolId = spool.Id;
-                activeJob.LastUpdatedAt = DateTime.UtcNow;
-                await printJobRepository.UpdateAsync(activeJob);
-            }
+            // Do NOT rewrite the active print job's SpoolId here.
+            // Assigning Tray 4 Grey after Tray 1 Black used to flip Print History to the last
+            // assigned spool. Job ↔ tray linkage is owned by MQTT tray_now / estimate sync.
 
             var slotNote = amsSlot.HasValue ? $", AMS slot {amsSlot}" : string.Empty;
             await activityService.LogAsync(

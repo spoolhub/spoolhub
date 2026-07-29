@@ -147,11 +147,32 @@
 
 .compactBody { flex: 1; min-width: 0 }
 .compactLine1 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 12.5px;
   color: var(--text-primary);
   line-height: 1.35;
+  min-width: 0;
 }
-.compactLine1 b { font-weight: 600 }
+.compactLine1 b {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compactTime {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-align: right;
+}
 .compactLine2 {
   font-size: 11.5px;
   color: var(--muted);

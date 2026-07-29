@@ -62,25 +62,53 @@ export default function PrintHistoryList({ jobs, showSpool = false }: PrintHisto
         const durationMs = job.finishedAt
           ? new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()
           : null
+        const formatMins = (totalMinutes: number) => {
+          const mins = Math.max(0, Math.round(totalMinutes))
+          if (mins < 60) return `${mins}m`
+          const h = Math.floor(mins / 60)
+          const m = mins % 60
+          return m > 0 ? `${h}h ${m}m` : `${h}h`
+        }
         const durationLabel = durationMs != null
-          ? durationMs < 3_600_000
-            ? `${Math.round(durationMs / 60_000)}m`
-            : `${Math.floor(durationMs / 3_600_000)}h ${Math.round((durationMs % 3_600_000) / 60_000)}m`
-          : t('printerDetail.ongoing')
+          ? formatMins(durationMs / 60_000)
+          : (job.estimatedFinishTime != null && job.estimatedFinishTime > 0)
+            ? `~${formatMins(job.estimatedFinishTime)}`
+            : t('printerDetail.ongoing')
 
         const anchorIso = job.finishedAt ?? job.startedAt
 
         const isMultiColor = (job.filaments?.length ?? 0) > 1
-        type Pill = { spoolId: string | null; colorHex: string | null; label: string; grams: number }
+        const inProgress = job.status === 'running' || job.status === 'paused'
+        const filamentSum = (job.filaments ?? []).reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
+        const displayTotalGrams = !inProgress
+          ? (job.gramsUsed > 0 ? job.gramsUsed : filamentSum)
+          : (job.gramsUsed > 0
+            ? job.gramsUsed
+            : (job.estimatedGrams ?? 0) > 0
+              ? (job.estimatedGrams ?? 0)
+              : filamentSum)
+        const isPlanned = inProgress && job.gramsUsed <= 0 && displayTotalGrams > 0
+        type Pill = {
+          spoolId: string | null
+          colorHex: string | null
+          label: string
+          grams: number
+          slotIndex: number | null
+        }
         const pills: Pill[] = isMultiColor
           ? (job.filaments ?? []).map(f => ({
               spoolId: f.spoolId, colorHex: f.colorHex,
               label: f.colorName ?? '—', grams: f.gramsUsed,
+              slotIndex: f.slotIndex >= 0 || f.slotIndex === 254 ? f.slotIndex : null,
             }))
           : [{
               spoolId: job.spoolId, colorHex: job.spoolColorHex,
               label: [job.spoolMaterial, job.spoolColorName].filter(Boolean).join(' · ') || '—',
-              grams: job.gramsUsed,
+              grams: displayTotalGrams,
+              slotIndex: (() => {
+                const s = job.filaments?.[0]?.slotIndex ?? -1
+                return s >= 0 || s === 254 ? s : null
+              })(),
             }]
 
         return (
@@ -96,11 +124,23 @@ export default function PrintHistoryList({ jobs, showSpool = false }: PrintHisto
               {showSpool ? (
                 <div className={styles.filamentPills}>
                   {pills.map((pill, i) => {
+                    const trayLabel = pill.slotIndex === 254
+                      ? t('printHistory.trayExtra')
+                      : pill.slotIndex != null
+                        ? t('printHistory.trayN', { n: pill.slotIndex + 1 })
+                        : null
                     const content = (
                       <>
+                        {trayLabel && (
+                          <span className={styles.trayBadge}>
+                            {trayLabel}
+                          </span>
+                        )}
                         <SpoolIcon color={pill.colorHex ?? '#888'} className="w-4 h-4 flex-shrink-0" />
                         <span className={styles.pillLabel}>{pill.label}</span>
-                        <span className={styles.pillGrams}>{pill.grams.toFixed(1)}g</span>
+                        <span className={styles.pillGrams}>
+                          {isPlanned ? '~' : ''}{pill.grams.toFixed(2)}g
+                        </span>
                       </>
                     )
                     return pill.spoolId ? (
@@ -112,7 +152,14 @@ export default function PrintHistoryList({ jobs, showSpool = false }: PrintHisto
                 </div>
               ) : (
                 <div className={styles.filamentPills}>
-                  <span className={styles.usedGrams}>{job.gramsUsed.toFixed(1)}g</span>
+                  <span className={styles.usedGrams}>
+                    {isPlanned ? '~' : ''}{displayTotalGrams.toFixed(2)}g
+                    {isPlanned
+                      ? ` ${t('printHistory.willUse')}`
+                      : displayTotalGrams > 0
+                        ? ` ${t('printHistory.used')}`
+                        : ''}
+                  </span>
                   {job.printerName && (
                     <span className={styles.printerName}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

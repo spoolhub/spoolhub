@@ -159,13 +159,14 @@ export default function AddSpoolPage() {
     tagUid: isNfc ? tagUidParam : undefined,
     brand: '', material: '', colorName: '', filament: null,
     cur: '1000', init: '1000', qty: 1,
-    value: '29.99', emptyw: '250', lowstock: '120',
+    value: '', emptyw: '250', lowstock: '120',
     place: 'stock', printer: '', slot: null, loc: '',
     openPrinter: false, matUnlocked: false,
     nozMin: '200', nozMax: '220', bedMin: '50', bedMax: '60',
     dia: '1.75', density: '1.24',
   }))
   const [saving, setSaving] = useState(false)
+  const [valueError, setValueError] = useState(false)
   const [pendingDisplace, setPendingDisplace] = useState<TraySpoolSummary | null>(null)
   const [displacedStockLocation, setDisplacedStockLocation] = useState<string | null>(null)
   const [otherSideError, setOtherSideError] = useState<string | null>(null)
@@ -274,12 +275,14 @@ export default function AddSpoolPage() {
   }, [])
 
   const selectFilament = useCallback((f: FilamentProfile) => {
-    const def = getMaterialDefaults(f.material)
+    // Store OFD product name (PLA Basic), not only base type (PLA).
+    const materialLabel = f.filamentName?.trim() || f.material
+    const def = getMaterialDefaults(f.material || materialLabel)
     setState(s => ({
       ...s,
       filament: f,
       brand: f.brand,
-      material: f.material,
+      material: materialLabel,
       colorName: f.colorName ?? '',
       step: 'details',
       cur: s.cur || '1000',
@@ -321,7 +324,7 @@ export default function AddSpoolPage() {
       init: String(profile.initialWeightG),
       emptyw: String(profile.spoolWeightG),
       lowstock: String(profile.lowStockThresholdG),
-      value: profile.price != null ? String(profile.price) : s.value,
+      value: profile.price != null ? String(profile.price) : '',
       nozMin: profile.extruderMin != null ? String(profile.extruderMin) : s.nozMin,
       nozMax: profile.extruderMax != null ? String(profile.extruderMax) : s.nozMax,
       bedMin: profile.bedMin != null ? String(profile.bedMin) : s.bedMin,
@@ -458,7 +461,7 @@ export default function AddSpoolPage() {
       step: 'details',
       mode: 'manual',
       brand: filament.brand,
-      material: filament.material,
+      material: filament.filamentName?.trim() || filament.material,
       colorName: filament.colorName ?? colorName,
       filament,
       cur,
@@ -478,6 +481,13 @@ export default function AddSpoolPage() {
   const handleSubmit = useCallback(async (locationOverride?: string) => {
     const f = state.filament
     if (!f || !state.brand || !state.material || !placementValid || saving) return
+
+    const priceRaw = state.value.trim()
+    const priceNum = Number(priceRaw)
+    if (priceRaw === '' || Number.isNaN(priceNum) || priceNum < 0) {
+      setValueError(true)
+      return
+    }
 
     const locForDisplaced = locationOverride ?? displacedStockLocation
     if (state.place === 'printer' && selectedPrinter) {
@@ -511,7 +521,7 @@ export default function AddSpoolPage() {
         extruderMax: +state.nozMax || undefined,
         bedMin: +state.bedMin || undefined,
         bedMax: +state.bedMax || undefined,
-        price: +state.value || undefined,
+        price: priceNum,
         stockLocation: state.place === 'stock' ? state.loc : undefined,
         tagUid: state.mode === 'nfc' && linkedTagUids[0] ? linkedTagUids[0] : undefined,
       }
@@ -658,16 +668,24 @@ export default function AddSpoolPage() {
   )
 
   const renderPick = () => {
+    // OFD product lines (PLA Basic, PLA Matte…) — not only base types (PLA, PETG).
+    const catalogProduct = (f: FilamentProfile) => f.filamentName?.trim() || f.material
     const filteredMats = state.brand
-      ? [...new Set(filaments.filter(f => f.brand === state.brand).map(f => f.material))]
+      ? [...new Set(filaments.filter(f => f.brand === state.brand).map(catalogProduct))]
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b))
       : []
     const filteredColors = state.brand && state.material
-      ? [...new Set(filaments.filter(f => f.brand === state.brand && f.material === state.material).map(f => f.colorName ?? ''))]
+      ? [...new Set(filaments
+          .filter(f => f.brand === state.brand && catalogProduct(f) === state.material)
+          .map(f => f.colorName ?? ''))]
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b))
       : []
     const matched = state.brand && state.material
       ? filaments.filter(f =>
           f.brand === state.brand &&
-          f.material === state.material &&
+          catalogProduct(f) === state.material &&
           (!state.colorName || f.colorName === state.colorName)
         )
       : []
@@ -775,7 +793,7 @@ export default function AddSpoolPage() {
                                 <div className={styles.filaName}>{f.colorName || f.filamentName}</div>
                                 <div className={styles.filaBrand}>{f.brand}</div>
                               </div>
-                              <span className={styles.filaMatBadge}>{f.material}</span>
+                              <span className={styles.filaMatBadge}>{f.filamentName || f.material}</span>
                             </div>
                           </div>
                         </div>
@@ -807,7 +825,7 @@ export default function AddSpoolPage() {
               <div className={styles.selectedInfo}>
                 <div className="b" style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-.01em' }}>{f.brand}</div>
                 <div className="c" style={{ fontSize: 12.5, color: 'var(--muted)' }}>{f.colorName || f.filamentName}</div>
-                <div className={styles.tags}><span className={styles.tag}>{f.material}</span></div>
+                <div className={styles.tags}><span className={styles.tag}>{f.filamentName?.trim() || f.material}</span></div>
               </div>
               <button className={`${styles.changeBtn} ${styles.changeBtnIcon}`} onClick={() => setState(s => ({ ...s, step: 'pick' }))} title="Change filament" dangerouslySetInnerHTML={{ __html: CLOSE_SVG }} />
             </div>
@@ -855,10 +873,23 @@ export default function AddSpoolPage() {
 
             <div className={styles.sectionLabel}>Inventory</div>
             <div className={styles.pickGrid3}>
-              <div className={styles.field}>
+              <div
+                className={`${styles.field}${valueError ? ` ${styles.fieldError} ${styles.shake}` : ''}`}
+                onAnimationEnd={() => { if (valueError) setValueError(false) }}
+              >
                 <label>Spool value ($)</label>
-                <input type="number" value={state.value} min="0" step="0.01"
-                  onChange={e => setState(s => ({ ...s, value: e.target.value }))} />
+                <input
+                  type="number"
+                  value={state.value}
+                  min="0"
+                  step="0.01"
+                  placeholder="Required"
+                  aria-invalid={valueError}
+                  onChange={e => {
+                    setValueError(false)
+                    setState(s => ({ ...s, value: e.target.value }))
+                  }}
+                />
               </div>
               <div className={styles.field}>
                 <label>Empty spool weight (g)</label>

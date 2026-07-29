@@ -48,7 +48,13 @@ public class AmsMqttSyncService(
                     if (!tray.Occupied)
                     {
                         // Keep scan-assigned spools until the tray was physically loaded and then emptied.
-                        if (hasExplicitTrayExistBits && wasOccupied && ClearTraySpoolAssignment(printer, tray.TrayIndex))
+                        // Never clear on FINISH/FAILED/CANCELLED — those frames often omit trays and would
+                        // wipe TrayNSpoolId before filament deduction runs.
+                        var terminal = IsTerminalPrintState(printEl);
+                        if (!terminal
+                            && hasExplicitTrayExistBits
+                            && wasOccupied
+                            && ClearTraySpoolAssignment(printer, tray.TrayIndex))
                             changed = true;
                         continue;
                     }
@@ -72,7 +78,11 @@ public class AmsMqttSyncService(
 
             if (!vtTray.Occupied)
             {
-                if (hasExplicitVtOccupied && wasExtraOccupied && ClearExtraSpoolAssignment(printer))
+                var terminal = IsTerminalPrintState(printEl);
+                if (!terminal
+                    && hasExplicitVtOccupied
+                    && wasExtraOccupied
+                    && ClearExtraSpoolAssignment(printer))
                     changed = true;
             }
             else if (AmsMqttTrayParser.IsValidBambuTagUid(vtTray.TagUid))
@@ -103,6 +113,10 @@ public class AmsMqttSyncService(
 
         await printerNotifier.NotifyPrinterUpdatedAsync(printerId, spoolsChanged);
     }
+
+    private static bool IsTerminalPrintState(JsonElement printEl) =>
+        printEl.TryGetProperty("gcode_state", out var st)
+        && st.GetString() is "FINISH" or "FAILED" or "CANCELLED";
 
     private async Task<(bool Changed, bool SpoolCreated)> LinkOrCreateSpoolForTrayAsync(Printer printer, Guid printerId, AmsTrayInfo tray)
     {
@@ -258,7 +272,8 @@ public class AmsMqttSyncService(
         var brand = BambuFilamentProfiles.ResolveBrand(
             tray.TraySubBrand, tray.TrayInfoIdx, tray.TrayIdName, tray.IsBambuFilament);
 
-        return ApplyTrayMqttFields(printer, trayIndex, material, colorName, colorHex, brand);
+        // FINISH / partial push_status often omits tray_color — keep last-known hints.
+        return ApplyTrayMqttFields(printer, trayIndex, material, colorName, colorHex, brand, clearMissing: false);
     }
 
     private static bool SetExtraMqttHint(Printer printer, VtTrayInfo tray)
@@ -271,26 +286,14 @@ public class AmsMqttSyncService(
         var brand = BambuFilamentProfiles.ResolveBrand(
             tray.TraySubBrand, tray.TrayInfoIdx, tray.TrayIdName, tray.IsBambuFilament);
 
-        var changed = false;
-        if (printer.ExtraMqttMaterial != material) { printer.ExtraMqttMaterial = material; changed = true; }
-        if (printer.ExtraMqttColorName != colorName) { printer.ExtraMqttColorName = colorName; changed = true; }
-        if (printer.ExtraMqttColorHex != colorHex) { printer.ExtraMqttColorHex = colorHex; changed = true; }
-        if (printer.ExtraMqttBrand != brand) { printer.ExtraMqttBrand = brand; changed = true; }
-        return changed;
+        return ApplyExtraMqttFields(printer, material, colorName, colorHex, brand, clearMissing: false);
     }
 
     private static bool ClearTrayMqttHint(Printer printer, int trayIndex) =>
-        ApplyTrayMqttFields(printer, trayIndex, null, null, null, null);
+        ApplyTrayMqttFields(printer, trayIndex, null, null, null, null, clearMissing: true);
 
-    private static bool ClearExtraMqttHint(Printer printer)
-    {
-        var changed = false;
-        if (printer.ExtraMqttMaterial is not null) { printer.ExtraMqttMaterial = null; changed = true; }
-        if (printer.ExtraMqttColorName is not null) { printer.ExtraMqttColorName = null; changed = true; }
-        if (printer.ExtraMqttColorHex is not null) { printer.ExtraMqttColorHex = null; changed = true; }
-        if (printer.ExtraMqttBrand is not null) { printer.ExtraMqttBrand = null; changed = true; }
-        return changed;
-    }
+    private static bool ClearExtraMqttHint(Printer printer) =>
+        ApplyExtraMqttFields(printer, null, null, null, null, clearMissing: true);
 
     private static bool ApplyTrayMqttFields(
         Printer printer,
@@ -298,37 +301,89 @@ public class AmsMqttSyncService(
         string? material,
         string? colorName,
         string? colorHex,
-        string? brand)
+        string? brand,
+        bool clearMissing)
     {
         var changed = false;
         switch (trayIndex)
         {
             case 0:
-                if (printer.Tray1MqttMaterial != material) { printer.Tray1MqttMaterial = material; changed = true; }
-                if (printer.Tray1MqttColorName != colorName) { printer.Tray1MqttColorName = colorName; changed = true; }
-                if (printer.Tray1MqttColorHex != colorHex) { printer.Tray1MqttColorHex = colorHex; changed = true; }
-                if (printer.Tray1MqttBrand != brand) { printer.Tray1MqttBrand = brand; changed = true; }
+                if (TryAssignMqtt(printer.Tray1MqttMaterial, material, clearMissing, out var m1))
+                { printer.Tray1MqttMaterial = m1; changed = true; }
+                if (TryAssignMqtt(printer.Tray1MqttColorName, colorName, clearMissing, out var n1))
+                { printer.Tray1MqttColorName = n1; changed = true; }
+                if (TryAssignMqtt(printer.Tray1MqttColorHex, colorHex, clearMissing, out var h1))
+                { printer.Tray1MqttColorHex = h1; changed = true; }
+                if (TryAssignMqtt(printer.Tray1MqttBrand, brand, clearMissing, out var b1))
+                { printer.Tray1MqttBrand = b1; changed = true; }
                 break;
             case 1:
-                if (printer.Tray2MqttMaterial != material) { printer.Tray2MqttMaterial = material; changed = true; }
-                if (printer.Tray2MqttColorName != colorName) { printer.Tray2MqttColorName = colorName; changed = true; }
-                if (printer.Tray2MqttColorHex != colorHex) { printer.Tray2MqttColorHex = colorHex; changed = true; }
-                if (printer.Tray2MqttBrand != brand) { printer.Tray2MqttBrand = brand; changed = true; }
+                if (TryAssignMqtt(printer.Tray2MqttMaterial, material, clearMissing, out var m2))
+                { printer.Tray2MqttMaterial = m2; changed = true; }
+                if (TryAssignMqtt(printer.Tray2MqttColorName, colorName, clearMissing, out var n2))
+                { printer.Tray2MqttColorName = n2; changed = true; }
+                if (TryAssignMqtt(printer.Tray2MqttColorHex, colorHex, clearMissing, out var h2))
+                { printer.Tray2MqttColorHex = h2; changed = true; }
+                if (TryAssignMqtt(printer.Tray2MqttBrand, brand, clearMissing, out var b2))
+                { printer.Tray2MqttBrand = b2; changed = true; }
                 break;
             case 2:
-                if (printer.Tray3MqttMaterial != material) { printer.Tray3MqttMaterial = material; changed = true; }
-                if (printer.Tray3MqttColorName != colorName) { printer.Tray3MqttColorName = colorName; changed = true; }
-                if (printer.Tray3MqttColorHex != colorHex) { printer.Tray3MqttColorHex = colorHex; changed = true; }
-                if (printer.Tray3MqttBrand != brand) { printer.Tray3MqttBrand = brand; changed = true; }
+                if (TryAssignMqtt(printer.Tray3MqttMaterial, material, clearMissing, out var m3))
+                { printer.Tray3MqttMaterial = m3; changed = true; }
+                if (TryAssignMqtt(printer.Tray3MqttColorName, colorName, clearMissing, out var n3))
+                { printer.Tray3MqttColorName = n3; changed = true; }
+                if (TryAssignMqtt(printer.Tray3MqttColorHex, colorHex, clearMissing, out var h3))
+                { printer.Tray3MqttColorHex = h3; changed = true; }
+                if (TryAssignMqtt(printer.Tray3MqttBrand, brand, clearMissing, out var b3))
+                { printer.Tray3MqttBrand = b3; changed = true; }
                 break;
             case 3:
-                if (printer.Tray4MqttMaterial != material) { printer.Tray4MqttMaterial = material; changed = true; }
-                if (printer.Tray4MqttColorName != colorName) { printer.Tray4MqttColorName = colorName; changed = true; }
-                if (printer.Tray4MqttColorHex != colorHex) { printer.Tray4MqttColorHex = colorHex; changed = true; }
-                if (printer.Tray4MqttBrand != brand) { printer.Tray4MqttBrand = brand; changed = true; }
+                if (TryAssignMqtt(printer.Tray4MqttMaterial, material, clearMissing, out var m4))
+                { printer.Tray4MqttMaterial = m4; changed = true; }
+                if (TryAssignMqtt(printer.Tray4MqttColorName, colorName, clearMissing, out var n4))
+                { printer.Tray4MqttColorName = n4; changed = true; }
+                if (TryAssignMqtt(printer.Tray4MqttColorHex, colorHex, clearMissing, out var h4))
+                { printer.Tray4MqttColorHex = h4; changed = true; }
+                if (TryAssignMqtt(printer.Tray4MqttBrand, brand, clearMissing, out var b4))
+                { printer.Tray4MqttBrand = b4; changed = true; }
                 break;
         }
         return changed;
+    }
+
+    private static bool ApplyExtraMqttFields(
+        Printer printer,
+        string? material,
+        string? colorName,
+        string? colorHex,
+        string? brand,
+        bool clearMissing)
+    {
+        var changed = false;
+        if (TryAssignMqtt(printer.ExtraMqttMaterial, material, clearMissing, out var m))
+        { printer.ExtraMqttMaterial = m; changed = true; }
+        if (TryAssignMqtt(printer.ExtraMqttColorName, colorName, clearMissing, out var n))
+        { printer.ExtraMqttColorName = n; changed = true; }
+        if (TryAssignMqtt(printer.ExtraMqttColorHex, colorHex, clearMissing, out var h))
+        { printer.ExtraMqttColorHex = h; changed = true; }
+        if (TryAssignMqtt(printer.ExtraMqttBrand, brand, clearMissing, out var b))
+        { printer.ExtraMqttBrand = b; changed = true; }
+        return changed;
+    }
+
+    /// <summary>
+    /// When <paramref name="clearMissing"/> is false, null incoming values leave the field unchanged
+    /// (partial MQTT frames must not wipe colors learned mid-print).
+    /// </summary>
+    private static bool TryAssignMqtt(string? current, string? value, bool clearMissing, out string? next)
+    {
+        next = current;
+        if (value is null && !clearMissing)
+            return false;
+        if (current == value)
+            return false;
+        next = value;
+        return true;
     }
 
     private static string? FirstNonEmpty(params string?[] values) =>

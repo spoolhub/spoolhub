@@ -148,7 +148,7 @@ describe('PrinterDrawer', () => {
   })
 
   it('loads and shows recent jobs', async () => {
-    const job: PrintJobResponse = { id: 'j1', printerId: 'p1', printerName: null, spoolId: null, spoolBrand: null, spoolColorName: null, spoolColorHex: null, spoolMaterial: null, printFileName: 'My_print_v3', taskId: null, status: 'finished', gramsUsed: 15, filamentDeducted: true, startedAt: '2026-01-01T10:00:00Z', finishedAt: '2026-01-01T11:00:00Z', estimatedFinishTime: null, source: 'mqtt', notes: null, filaments: [] }
+    const job: PrintJobResponse = { id: 'j1', printerId: 'p1', printerName: null, spoolId: null, spoolBrand: null, spoolColorName: null, spoolColorHex: null, spoolMaterial: null, printFileName: 'My_print_v3', taskId: null, status: 'finished', gramsUsed: 15, estimatedGrams: null, filamentDeducted: true, startedAt: '2026-01-01T10:00:00Z', finishedAt: '2026-01-01T11:00:00Z', estimatedFinishTime: null, source: 'mqtt', notes: null, filaments: [] }
     vi.mocked(printJobsApi.getByPrinter).mockResolvedValue([job])
     renderDrawer()
     await waitFor(() => expect(screen.getByText('My_print_v3')).toBeInTheDocument())

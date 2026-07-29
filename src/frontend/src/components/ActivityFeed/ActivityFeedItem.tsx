@@ -6,7 +6,7 @@ import { getIconCfg } from '@/components/ActivityCard/ActivityCard'
 import type { Activity } from '@/types/activity'
 import {
   actionLabel, assignedPrinterName, buildMetaPills, feedCategory,
-  isPrintEvent, relativeFeedTime,
+  isPrintEvent, parsePrintFile, relativeFeedTime,
 } from './activityFeedModel'
 import styles from './ActivityFeed.module.css'
 
@@ -44,10 +44,18 @@ function ContextLine({ activity, accentColor, accentBg }: {
   const printer = assignedPrinterName(activity.description, activity.eventType)
 
   if (isPrintEvent(activity.eventType)) {
+    if (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintFailed') {
+      return <span className={styles.printerName}>{activity.resourceName}</span>
+    }
     return (
       <>
         <span className={styles.printerName}>{activity.resourceName}</span>
-        <ActivityPrintLoadDetail snap={snap} accentColor={accentColor} accentBg={accentBg} />
+        <ActivityPrintLoadDetail
+          snap={snap}
+          accentColor={accentColor}
+          accentBg={accentBg}
+          gramsMode={activity.eventType === 'PrintCompleted' ? 'used' : 'planned'}
+        />
       </>
     )
   }
@@ -75,8 +83,36 @@ function ContextLine({ activity, accentColor, accentBg }: {
   return <span>{activity.resourceName}</span>
 }
 
+function formatDurationMins(mins: number): string {
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  return m > 0 ? `${h}h ${m}m` : `${h}h`
+}
+
 function compactContext(activity: Activity, t: ReturnType<typeof useTranslation>['t']): string {
   const snap = activity.snapshot
+  if (activity.eventType === 'PrintStarted') {
+    const parts: string[] = []
+    const file = parsePrintFile(activity)
+    if (file) parts.push(file)
+    if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
+      parts.push(`~${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
+    }
+    if (snap?.estimatedMins != null && snap.estimatedMins > 0) {
+      parts.push(formatDurationMins(snap.estimatedMins))
+    }
+    return parts.join(' · ')
+  }
+  if (activity.eventType === 'PrintFailed') {
+    const parts: string[] = []
+    const file = parsePrintFile(activity)
+    if (file) parts.push(file)
+    const dur = (snap?.estimatedMins != null && snap.estimatedMins > 0)
+      ? snap.estimatedMins
+      : (snap?.durationMins != null && snap.durationMins > 0 ? snap.durationMins : null)
+    if (dur != null) parts.push(formatDurationMins(dur))
+    return parts.join(' · ')
+  }
   if (isPrintEvent(activity.eventType)) {
     const parts = [activity.resourceName]
     const loaded = snap?.loadedSpools?.[0]
@@ -111,14 +147,19 @@ export default function ActivityFeedItem({
   }
 
   if (variant === 'compact') {
+    const withPrinterTitle = activity.eventType === 'PrintStarted'
+      || activity.eventType === 'PrintFailed'
     const ctx = compactContext(activity, t)
+    const titleText = withPrinterTitle && activity.resourceName
+      ? `${title} - ${activity.resourceName}`
+      : title
     return (
       <div className={styles.compact}>
         <div className={styles.compactDot} style={{ background: color }} />
         <div className={styles.compactBody}>
           <div className={styles.compactLine1}>
-            <b>{title}</b>
-            <span style={{ color: 'var(--faint)' }}> · {time}</span>
+            <b>{titleText}</b>
+            <span className={styles.compactTime}>{time}</span>
           </div>
           {ctx && <div className={styles.compactLine2}>{ctx}</div>}
         </div>
