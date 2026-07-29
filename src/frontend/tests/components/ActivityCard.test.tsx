@@ -53,9 +53,9 @@ describe('ActivityCard flat — spool event', () => {
     expect(screen.getByText('Jade White')).toBeInTheDocument()
   })
 
-  it('shows the material badge in line 2', () => {
+  it('does not show the material badge in line 2', () => {
     renderFlat(makeActivity())
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.queryByText('PLA')).not.toBeInTheDocument()
   })
 
   it('shows relative time in line 2', () => {
@@ -99,7 +99,7 @@ describe('ActivityCard flat — print completed (new design)', () => {
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
   })
 
-  it('shows tray used grams and remaining in line 2', () => {
+  it('shows tray used grams in line 2 (no remaining spool weight)', () => {
     renderFlat(makeActivity({
       eventType: 'PrintCompleted',
       resourceName: 'Bambu X1C',
@@ -114,7 +114,7 @@ describe('ActivityCard flat — print completed (new design)', () => {
     }))
     expect(screen.getByText('T1')).toBeInTheDocument()
     expect(screen.getByText('15.3g')).toBeInTheDocument()
-    expect(screen.getByText('600g')).toBeInTheDocument()
+    expect(screen.queryByText('600g')).not.toBeInTheDocument()
   })
 
   it('shows grams used badge from description', () => {
@@ -166,7 +166,7 @@ describe('ActivityCard flat — print started (new design)', () => {
     }))
     expect(screen.getByText('T1')).toBeInTheDocument()
     expect(screen.getByText('~12g')).toBeInTheDocument()
-    expect(screen.getByText('800g')).toBeInTheDocument()
+    expect(screen.queryByText('800g')).not.toBeInTheDocument()
   })
 
   it('shows Printing badge and stripped file name in line 3', () => {
@@ -187,7 +187,7 @@ describe('ActivityCard flat — print started (new design)', () => {
     expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
   })
 
-  it('shows remaining spool weight next to planned grams', () => {
+  it('does not show remaining spool weight next to planned grams', () => {
     renderFlat(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Bambu X1C',
@@ -199,7 +199,8 @@ describe('ActivityCard flat — print started (new design)', () => {
         }],
       },
     }))
-    expect(screen.getByText('800g')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.queryByText('800g')).not.toBeInTheDocument()
   })
 
   it('does not show used weight badge', () => {
@@ -390,9 +391,9 @@ describe('ActivityCard flat — NFC event', () => {
     expect(screen.getByText('Jade White')).toBeInTheDocument()
   })
 
-  it('shows material badge in line 2 from snapshot', () => {
+  it('does not show material badge in line 2 from snapshot', () => {
     renderFlat(nfcActivity)
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.queryByText('PLA')).not.toBeInTheDocument()
   })
 
   it('shows tag UID in line 3', () => {
@@ -406,15 +407,14 @@ describe('ActivityCard flat — NFC event', () => {
     expect(screen.getByText('04:97:EC:A0:77:26:81')).toBeInTheDocument()
   })
 
-  it('shows spool name and material badge from description in line 2 when no snapshot', () => {
+  it('shows full spool name from description in line 2 when no snapshot (no material badge)', () => {
     const noSnap = {
       ...nfcActivity,
       snapshot: null,
       description: 'Registered NFC tag 04:97:EC:A0:77:26:81 to Bambu Lab Jade White PLA',
     }
     renderFlat(noSnap)
-    expect(screen.getByText('Bambu Lab Jade White')).toBeInTheDocument()
-    expect(screen.getByText('PLA')).toBeInTheDocument()
+    expect(screen.getByText('Bambu Lab Jade White PLA')).toBeInTheDocument()
   })
 })
 
@@ -423,7 +423,7 @@ describe('ActivityCard row — single line (activity log)', () => {
     return render(<ActivityCard activity={activity} row />)
   }
 
-  it('shows print started with file, planned grams, and duration only', () => {
+  it('shows print started with DB load detail, file, planned grams, and duration', () => {
     renderRow(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Bambu X1C',
@@ -431,6 +431,7 @@ describe('ActivityCard row — single line (activity log)', () => {
       snapshot: {
         brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8', material: 'PLA', weight: 800,
         estimatedMins: 135, estimatedGrams: 12,
+        printFileName: 'Bracket_v2.3mf',
         hasAms: false,
         loadedSpools: [{
           slot: 0, isLoaded: true, brand: 'Bambu Lab', colorName: 'Jade White', colorHex: '#E8E8E8',
@@ -440,14 +441,18 @@ describe('ActivityCard row — single line (activity log)', () => {
     }))
     expect(screen.getByText('Print started')).toBeInTheDocument()
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
-    expect(screen.queryByText('T1')).not.toBeInTheDocument()
-    expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
-    expect(screen.getByText('~12.00g')).toBeInTheDocument()
+    // INFO: 12.00g will use · 2h 15m · Bracket_v2.3mf
+    expect(screen.getByText('12.00g')).toBeInTheDocument()
     expect(screen.getByText('will use')).toBeInTheDocument()
     expect(screen.getByText('2h 15m')).toBeInTheDocument()
+    expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
+    // Non-AMS: load detail shows tray chip + planned grams only (no remaining spool weight)
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.queryByText('800g')).not.toBeInTheDocument()
   })
 
-  it('does not show AMS trays on print started', () => {
+  it('shows AMS trays from DB snapshot on print started', () => {
     renderRow(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Garage A1',
@@ -455,6 +460,7 @@ describe('ActivityCard row — single line (activity log)', () => {
       snapshot: {
         brand: 'Polymaker', colorName: 'White', colorHex: '#fff', material: 'PLA', weight: 800,
         estimatedMins: 60, estimatedGrams: 12.38,
+        printFileName: 'part.3mf',
         hasAms: true,
         loadedSpools: [
           { slot: 0, isLoaded: true, colorHex: '#fff', plannedGrams: 12, weight: 1000, isActive: true },
@@ -465,11 +471,14 @@ describe('ActivityCard row — single line (activity log)', () => {
       },
     }))
     expect(screen.getByText('Garage A1')).toBeInTheDocument()
-    expect(screen.queryByText('T1')).not.toBeInTheDocument()
-    expect(screen.queryByText('T3')).not.toBeInTheDocument()
-    expect(screen.getByText('part.3mf')).toBeInTheDocument()
-    expect(screen.getByText('~12.38g')).toBeInTheDocument()
+    expect(screen.getByText('T1')).toBeInTheDocument()
+    expect(screen.getByText('T3')).toBeInTheDocument()
+    expect(screen.getByText('~12g')).toBeInTheDocument()
+    expect(screen.getByText('~0.38g')).toBeInTheDocument()
+    // INFO: 12.38g will use · 1h · part.3mf
+    expect(screen.getByText('12.38g')).toBeInTheDocument()
     expect(screen.getByText('1h')).toBeInTheDocument()
+    expect(screen.getByText('part.3mf')).toBeInTheDocument()
   })
 
   it('shows used tray grams without ~ on print completed', () => {

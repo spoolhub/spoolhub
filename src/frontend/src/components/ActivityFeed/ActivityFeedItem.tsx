@@ -30,7 +30,6 @@ function SpoolContext({ activity }: { activity: Activity }) {
       {snap?.colorHex && <SpoolIcon color={snap.colorHex} size={16} />}
       {brand && <span>{brand}</span>}
       {colorName && <span>{colorName}</span>}
-      {snap?.material && <span className={styles.pill}>{snap.material}</span>}
     </>
   )
 }
@@ -93,14 +92,14 @@ function compactContext(activity: Activity, t: ReturnType<typeof useTranslation>
   const snap = activity.snapshot
   if (activity.eventType === 'PrintStarted') {
     const parts: string[] = []
-    const file = parsePrintFile(activity)
-    if (file) parts.push(file)
     if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
-      parts.push(`~${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
+      parts.push(`${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
     }
     if (snap?.estimatedMins != null && snap.estimatedMins > 0) {
       parts.push(formatDurationMins(snap.estimatedMins))
     }
+    const file = parsePrintFile(activity)
+    if (file) parts.push(file)
     return parts.join(' · ')
   }
   if (activity.eventType === 'PrintFailed') {
@@ -125,7 +124,7 @@ function compactContext(activity: Activity, t: ReturnType<typeof useTranslation>
   const brand = snap?.brand ?? activity.resourceName
   const color = snap?.colorName ?? ''
   const printer = assignedPrinterName(activity.description, activity.eventType)
-  return [brand, color, snap?.material, printer].filter(Boolean).join(' · ')
+  return [brand, color, printer].filter(Boolean).join(' · ')
 }
 
 export default function ActivityFeedItem({

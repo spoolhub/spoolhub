@@ -90,18 +90,18 @@ export function buildMetaPills(activity: Activity, t: TFunction): string[] {
   const isPrint = PRINT_EVENTS.has(activity.eventType)
 
   if (isPrint) {
-    // Print started: file name · ~grams will use · duration only
+    // Print started: 45.00g will use · 1h 31m · file.3mf
     if (activity.eventType === 'PrintStarted') {
-      const file = parsePrintFile(activity)
-      if (file) pills.push(file)
       if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
-        pills.push(`~${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
+        pills.push(`${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
       }
       if (snap?.estimatedMins != null && snap.estimatedMins > 0) {
         const h = Math.floor(snap.estimatedMins / 60)
         const m = snap.estimatedMins % 60
         pills.push(m > 0 ? `${h}h ${m}m` : `${h}h`)
       }
+      const file = parsePrintFile(activity)
+      if (file) pills.push(file)
       return pills
     }
     // Print failed: file name · duration only
