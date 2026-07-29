@@ -30,7 +30,7 @@ const amsSnap: ActivitySnapshot = {
 }
 
 describe('ActivityPrintLoadDetail', () => {
-  it('shows planned grams with ~ and remaining on started mode', () => {
+  it('shows planned grams with ~ on started mode (no remaining spool weight)', () => {
     render(
       <ActivityPrintLoadDetail
         snap={amsSnap}
@@ -42,13 +42,13 @@ describe('ActivityPrintLoadDetail', () => {
     )
     expect(screen.getByText('T1')).toBeInTheDocument()
     expect(screen.getByText('~12g')).toBeInTheDocument()
-    expect(screen.getByText('1000g')).toBeInTheDocument()
+    expect(screen.queryByText('1000g')).not.toBeInTheDocument()
     expect(screen.getByText('T3')).toBeInTheDocument()
     expect(screen.getByText('~0.38g')).toBeInTheDocument()
-    expect(screen.getByText('988g')).toBeInTheDocument()
+    expect(screen.queryByText('988g')).not.toBeInTheDocument()
   })
 
-  it('shows used grams without ~ on finished mode', () => {
+  it('shows used grams without ~ on finished mode (no remaining spool weight)', () => {
     render(
       <ActivityPrintLoadDetail
         snap={amsSnap}
@@ -61,7 +61,7 @@ describe('ActivityPrintLoadDetail', () => {
     expect(screen.getByText('T1')).toBeInTheDocument()
     expect(screen.getByText('12g')).toBeInTheDocument()
     expect(screen.queryByText('~12g')).not.toBeInTheDocument()
-    expect(screen.getByText('1000g')).toBeInTheDocument()
+    expect(screen.queryByText('1000g')).not.toBeInTheDocument()
     expect(screen.getByText('0.38g')).toBeInTheDocument()
     expect(screen.queryByText('~0.38g')).not.toBeInTheDocument()
   })

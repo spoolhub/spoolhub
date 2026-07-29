@@ -206,13 +206,8 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
     ? (/\bto (.+)$/i.exec(activity.description ?? '') ?? [])[1]?.trim() ?? ''
     : ''
   const nfcFallbackParts = (() => {
-    if (!nfcSpoolName) return { text: '', mat: '' }
-    const words = nfcSpoolName.split(/\s+/)
-    const last = words.at(-1) ?? ''
-    if (last.length >= 2 && last === last.toUpperCase() && /^[A-Z]/.test(last)) {
-      return { text: words.slice(0, -1).join(' '), mat: last }
-    }
-    return { text: nfcSpoolName, mat: '' }
+    if (!nfcSpoolName) return { text: '' }
+    return { text: nfcSpoolName }
   })()
 
   const printerSummary = (() => {
@@ -261,19 +256,17 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
               ? <><span className={styles.name}>{brand}</span>{colorName && <span className={styles.colorName}>{colorName}</span>}</>
               : <span className={styles.name}>{activity.resourceName}</span>
             }
-            {snap?.material && <span className={styles.mat} style={{ color, background: bg }}>{snap.material}</span>}
             {row2Desc}
           </>
         )}
         <span className={styles.time}>{clockTime(activity.createdAt)}</span>
       </div>
       {/* Row 3: filament chip */}
-      {isPrintEvent && snap && !!(snap.brand || snap.material || snap.colorHex) && (
+      {isPrintEvent && snap && !!(snap.brand || snap.colorHex) && (
         <div className={flat ? styles.filamentRowFlat : styles.filamentRow}>
           {snap.colorHex && <span className={styles.dot} style={{ background: snap.colorHex }} />}
           {snap.brand && <span className={styles.name}>{snap.brand}</span>}
           {colorName && <span className={styles.colorName}>{colorName}</span>}
-          {snap.material && <span className={styles.mat} style={{ color, background: bg }}>{snap.material}</span>}
           {snap.weight != null && snap.weight > 0 && (
             <span className={styles.weight}>{snap.weight}g left</span>
           )}
@@ -296,7 +289,6 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
       {snap?.colorHex && <SpoolIcon key={`${keyPrefix}-icon`} color={snap.colorHex} size={16} />}
       {snap?.brand && <span className={styles.flatName}>{snap.brand}</span>}
       {colorName && <span className={styles.flatColorName}>{colorName}</span>}
-      {snap?.material && <span className={styles.flatMat}>{snap.material}</span>}
     </>
   )
 
@@ -305,10 +297,12 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
 
     const rowDetail = (() => {
       if (isPrintEvent) {
-        // Print started / failed: printer name only in DETAIL
-        if (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintFailed') {
+        // Print failed: printer name only in DETAIL (no tray chips)
+        if (activity.eventType === 'PrintFailed') {
           return <span className={styles.flatPrinterName}>{activity.resourceName}</span>
         }
+        // Print started + other print events: load chips from DB-enriched snapshot
+        // (PrintJobs tray weights / filaments + Printers tray spool IDs + Spools).
         return (
           <>
             <span className={styles.flatPrinterName}>{activity.resourceName}</span>
@@ -328,7 +322,6 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
             <>
               <SpoolIcon color="#9ca3af" size={16} />
               <span className={styles.flatName}>{nfcFallbackParts.text || nfcSpoolName}</span>
-              {nfcFallbackParts.mat && <span className={styles.flatMat}>{nfcFallbackParts.mat}</span>}
             </>
           )
         }
@@ -355,27 +348,36 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
         const isStartedLike = activity.eventType === 'PrintStarted'
           || activity.eventType === 'PrintPaused'
           || activity.eventType === 'PrintResumed'
-        // Print started INFO: file name · ~grams will use · duration only
+        // Print started INFO: 45.00g will use · 1h 31m · file.3mf
         if (activity.eventType === 'PrintStarted') {
           const hasFile = !!fileLabel
           const hasGrams = printPlannedGrams != null && printPlannedGrams > 0
           const hasDur = printEstimatedMins != null && printEstimatedMins > 0
           return (
             <>
-              {hasFile && <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>}
-              {!hasFile && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
               {hasGrams && (
                 <>
-                  {(hasFile || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
-                  <span className={styles.flatUsedBadge}>~{formatGrams(printPlannedGrams!)}g</span>
+                  <span className={styles.flatUsedBadge}>{formatGrams(printPlannedGrams!)}g</span>
                   <span className={styles.flatUsedLabel}>{t('activityCard.willUse')}</span>
                 </>
               )}
               {hasDur && (
                 <>
-                  {(hasFile || hasGrams || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  {hasGrams && <span className={styles.flatSep}>·</span>}
                   <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
                   <span className={styles.flatEstTime}>{formatMins(printEstimatedMins!)}</span>
+                </>
+              )}
+              {hasFile && (
+                <>
+                  {(hasGrams || hasDur) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>
+                </>
+              )}
+              {!hasFile && snap?.printJobId && (
+                <>
+                  {(hasGrams || hasDur) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.flatFileSkeleton} />
                 </>
               )}
             </>
@@ -564,13 +566,11 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
                     {snap?.colorHex && <SpoolIcon color={snap.colorHex} size={18} />}
                     <span className={styles.flatName}>{brand}</span>
                     {colorName && <span className={styles.flatColorName}>{colorName}</span>}
-                    {snap?.material && <span className={styles.flatMat}>{snap.material}</span>}
                   </>
                 ) : nfcSpoolName ? (
                   <>
                     <SpoolIcon color="#9ca3af" size={18} />
                     <span className={styles.flatName}>{nfcFallbackParts.text || nfcSpoolName}</span>
-                    {nfcFallbackParts.mat && <span className={styles.flatMat}>{nfcFallbackParts.mat}</span>}
                   </>
                 ) : null
               ) : printerSummary ? (
@@ -580,7 +580,6 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
                   {snap?.colorHex && <SpoolIcon color={snap.colorHex} size={18} />}
                   <span className={styles.flatName}>{brand || activity.resourceName}</span>
                   {brand && colorName && <span className={styles.flatColorName}>{colorName}</span>}
-                  {snap?.material && <span className={styles.flatMat}>{snap.material}</span>}
                 </>
               )}
             </div>

@@ -14,11 +14,6 @@ function activeLoadedSpool(loaded: LoadedSpoolSnapshot[]): LoadedSpoolSnapshot |
   return loaded.find(s => s.isActive) ?? loaded[0]
 }
 
-function formatWeight(weight?: number): string | null {
-  if (weight == null || weight <= 0) return null
-  return `${Math.round(weight)}g`
-}
-
 function trayLabel(slot: number): string {
   if (slot === 254) return 'EXT'
   return `T${slot + 1}`
@@ -63,11 +58,7 @@ export default function ActivityPrintLoadDetail({ snap, leadingSep = true, grams
             {s.isLoaded ? (
               <SpoolIcon color={s.colorHex ?? '#9ca3af'} size={16} />
             ) : null}
-            <span className={styles.flatWeightSplit}>
-              <span className={styles.flatWeightPrimary}>{displayGrams(s)}</span>
-              <span className={styles.flatWeightSep}>/</span>
-              <span className={styles.flatWeightSecondary}>{formatWeight(s?.weight) ?? '—'}</span>
-            </span>
+            <span className={styles.flatWeightPrimary}>{displayGrams(s)}</span>
           </span>
         ))}
       </>
@@ -95,11 +86,7 @@ export default function ActivityPrintLoadDetail({ snap, leadingSep = true, grams
       {sep}
       <span className={styles.flatDesc}>{trayLabel(spool.slot)}</span>
       {spool.colorHex && <SpoolIcon color={spool.colorHex} size={16} />}
-      <span className={styles.flatWeightSplit}>
-        <span className={styles.flatWeightPrimary}>{displayGrams(spool)}</span>
-        <span className={styles.flatWeightSep}>/</span>
-        <span className={styles.flatWeightSecondary}>{formatWeight(spool.weight) ?? '—'}</span>
-      </span>
+      <span className={styles.flatWeightPrimary}>{displayGrams(spool)}</span>
     </>
   )
 }
