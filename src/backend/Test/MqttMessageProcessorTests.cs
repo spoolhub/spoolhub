@@ -663,6 +663,84 @@ public class MqttMessageProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_WhenTrayEmptiesMidPrint_ClosesRealSpoolSegment_ThenFinishSplitsDeduction()
+    {
+        // T1 had 300g left, job planned 400g → empty mid-print, refill, finish.
+        // Deduct 300g from emptied spool + 100g from refill; History keeps both filament rows.
+        var printerId = Guid.NewGuid();
+        SetupRunningPrev(printerId);
+
+        var emptied = BuildSpool(weight: 300);
+        emptied.ColorName = "Jade";
+        emptied.ColorHex = "#00A86B";
+        var refill = BuildSpool(weight: 1000);
+        refill.ColorName = "White";
+        refill.ColorHex = "#FFFFFF";
+
+        var printer = new Printer
+        {
+            Id = printerId,
+            Name = "Hub one",
+            Protocol = "mqtt_lan",
+            HasAms = true,
+            Tray1SpoolId = emptied.Id,
+            Tray1Occupied = true,
+            Tray1RemainPct = 30,
+            IpAddress = "192.168.1.50",
+        };
+        _printerRepo.GetByIdAsync(printerId).Returns(printer);
+
+        var job = BuildRunningJob(printerId, emptied.Id);
+        job.Tray1Active = true;
+        job.Tray1Weight = 400f;
+        job.EstimatedGrams = 400f;
+        job.Filaments.Add(new PrintJobFilament
+        {
+            Id = Guid.NewGuid(),
+            PrintJobId = job.Id,
+            SpoolId = emptied.Id,
+            ColorName = emptied.ColorName,
+            ColorHex = emptied.ColorHex,
+            GramsUsed = 400f,
+            SlotIndex = 0,
+        });
+
+        _printJobRepo.GetActiveByPrinterIdAsync(printerId).Returns(job);
+        _printJobRepo.UpdateAsync(Arg.Any<PrintJob>()).Returns(x => x.Arg<PrintJob>());
+        _spoolRepo.GetByIdAsync(emptied.Id).Returns(emptied);
+        _spoolRepo.GetByIdAsync(refill.Id).Returns(refill);
+
+        await _sut.ProcessAsync(
+            """{"print":{"gcode_state":"RUNNING","mc_percent":55,"mc_remaining_time":40,"nozzle_temper":220,"bed_temper":65,"ams":{"tray_now":"0","tray_exist_bits":"0","ams":[{"id":"0","tray":[{"id":"0","remain":-1,"tag_uid":"0000000000000000"},{"id":"1","remain":-1},{"id":"2","remain":-1},{"id":"3","remain":-1}]}]}}}""",
+            printerId);
+
+        Assert.Null(printer.Tray1SpoolId);
+        Assert.Contains(job.Filaments, f =>
+            f.SlotIndex == 0 && f.SpoolId == emptied.Id && Math.Abs(f.GramsUsed - 300f) < 0.01f);
+        Assert.True(Math.Abs((job.Tray1Weight ?? -1f) - 100f) < 0.01f);
+        Assert.False(job.FilamentDeducted);
+        Assert.True(Math.Abs(emptied.CurrentWeightG - 300f) < 0.01f);
+
+        // AMS auto-refill / manual swap loads a different spool into T1, then print finishes.
+        printer.Tray1SpoolId = refill.Id;
+        printer.Tray1Occupied = true;
+        printer.Tray1RemainPct = 90;
+
+        await _sut.ProcessAsync(
+            """{"print":{"gcode_state":"FINISH","subtask_name":"test.gcode","nozzle_temper":25,"bed_temper":25,"ams":{"tray_exist_bits":"1","ams":[{"id":"0","tray":[{"id":"0","remain":90,"tag_uid":"0000000000000000"},{"id":"1","remain":-1},{"id":"2","remain":-1},{"id":"3","remain":-1}]}]}}}""",
+            printerId);
+
+        Assert.True(Math.Abs(emptied.CurrentWeightG - 0f) < 0.01f);
+        Assert.True(Math.Abs(refill.CurrentWeightG - 900f) < 0.01f);
+        Assert.True(Math.Abs(job.GramsUsed - 400f) < 0.01f);
+        Assert.True(job.FilamentDeducted);
+        Assert.Contains(job.Filaments, f =>
+            f.SlotIndex == 0 && f.SpoolId == emptied.Id && Math.Abs(f.GramsUsed - 300f) < 0.01f);
+        Assert.Contains(job.Filaments, f =>
+            f.SlotIndex == 0 && f.SpoolId == refill.Id && Math.Abs(f.GramsUsed - 100f) < 0.01f);
+    }
+
+    [Fact]
     public async Task ProcessAsync_WhenFinish_KeepsFilamentColorsForUnlinkedTrays()
     {
         var printerId = Guid.NewGuid();

@@ -423,7 +423,7 @@ describe('ActivityCard row — single line (activity log)', () => {
     return render(<ActivityCard activity={activity} row />)
   }
 
-  it('shows print started details on one line', () => {
+  it('shows print started with file, planned grams, and duration only', () => {
     renderRow(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Bambu X1C',
@@ -440,14 +440,14 @@ describe('ActivityCard row — single line (activity log)', () => {
     }))
     expect(screen.getByText('Print started')).toBeInTheDocument()
     expect(screen.getByText('Bambu X1C')).toBeInTheDocument()
-    expect(screen.getByText('T1')).toBeInTheDocument()
-    expect(screen.getByText('~12g')).toBeInTheDocument()
-    expect(screen.getByText('800g')).toBeInTheDocument()
-    expect(screen.getByText('2h 15m')).toBeInTheDocument()
+    expect(screen.queryByText('T1')).not.toBeInTheDocument()
     expect(screen.getByText('Bracket_v2.3mf')).toBeInTheDocument()
+    expect(screen.getByText('~12.00g')).toBeInTheDocument()
+    expect(screen.getByText('will use')).toBeInTheDocument()
+    expect(screen.getByText('2h 15m')).toBeInTheDocument()
   })
 
-  it('shows AMS trays with planned grams and separators on print started', () => {
+  it('does not show AMS trays on print started', () => {
     renderRow(makeActivity({
       eventType: 'PrintStarted',
       resourceName: 'Garage A1',
@@ -464,12 +464,12 @@ describe('ActivityCard row — single line (activity log)', () => {
         ],
       },
     }))
-    expect(screen.getByText('T1')).toBeInTheDocument()
-    expect(screen.getByText('~12g')).toBeInTheDocument()
-    expect(screen.getByText('T3')).toBeInTheDocument()
-    expect(screen.getByText('~0.38g')).toBeInTheDocument()
-    expect(screen.getAllByText('|').length).toBe(3)
-    expect(screen.queryByText('Polymaker')).not.toBeInTheDocument()
+    expect(screen.getByText('Garage A1')).toBeInTheDocument()
+    expect(screen.queryByText('T1')).not.toBeInTheDocument()
+    expect(screen.queryByText('T3')).not.toBeInTheDocument()
+    expect(screen.getByText('part.3mf')).toBeInTheDocument()
+    expect(screen.getByText('~12.38g')).toBeInTheDocument()
+    expect(screen.getByText('1h')).toBeInTheDocument()
   })
 
   it('shows used tray grams without ~ on print completed', () => {

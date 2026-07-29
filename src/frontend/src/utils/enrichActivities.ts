@@ -150,9 +150,18 @@ function plannedGramsForSlot(job: PrintJobResponse, slot: number): number | unde
         : slot === 3 ? job.tray4Weight
           : slot === 254 ? job.extraWeight
             : null
+  const segs = (job.filaments ?? []).filter(f => f.slotIndex === slot && f.gramsUsed > 0)
+  const filamentSum = segs.reduce((sum, f) => sum + (f.gramsUsed || 0), 0)
+  if (filamentSum > 0) {
+    // Mid-print runout: closed segments + remaining Tray*Weight (when leftover not yet a filament row).
+    const coversRemaining = trayWeight != null && trayWeight > 0
+      && segs.some(f => Math.abs(f.gramsUsed - trayWeight) < 0.01)
+    if (trayWeight != null && trayWeight > 0 && !coversRemaining)
+      return filamentSum + trayWeight
+    return filamentSum
+  }
   if (trayWeight != null && trayWeight > 0) return trayWeight
-  const filament = (job.filaments ?? []).find(f => f.slotIndex === slot && f.gramsUsed > 0)
-  return filament?.gramsUsed
+  return undefined
 }
 
 function usedGramsForSlot(job: PrintJobResponse, slot: number): number | undefined {
@@ -187,36 +196,76 @@ function applyJobToSnapshot(
   const activeSlots = jobActiveTraySlots(job)
   const slotsToShow = printer?.hasAms ? [0, 1, 2, 3] : (activeSlots.length > 0 ? activeSlots : [0])
   const bySlotFromSnapshot = new Map((a.snapshot?.loadedSpools ?? []).map(s => [s.slot, s]))
-  const bySlotFromFilaments = new Map((job.filaments ?? [])
-    .filter(f => f.slotIndex >= 0 || f.slotIndex === 254)
-    .map(f => [f.slotIndex, f]))
+  const filaments = (job.filaments ?? []).filter(f => f.slotIndex >= 0 || f.slotIndex === 254)
+  const hasMultiSeg = slotsToShow.some(slot => filaments.filter(f => f.slotIndex === slot).length > 1)
+    || (job.filamentDeducted && filaments.length > activeSlots.length)
 
   // Same tray source as Print History: PrintJob active tray flags.
-  const loadedFromJob = slotsToShow.map(slot => {
-    const snapSlot = bySlotFromSnapshot.get(slot)
-    const filSlot = bySlotFromFilaments.get(slot)
-    const traySlot = printer ? pickerTrayForSlot(printer, slot, job.spoolId) : null
-    const slotSpoolId = filSlot?.spoolId ?? spoolIdForPrinterSlot(printer, slot)
-    const slotSpool = slotSpoolId ? spoolById.get(slotSpoolId) : undefined
-    // DB-only truth: loaded means we have a linked spool id
-    // from PrintJobFilaments (preferred) or Printers.Tray*SpoolId.
-    const isLoaded = !!slotSpoolId
-    return {
-      slot,
-      isLoaded,
-      brand: isLoaded ? (snapSlot?.brand ?? slotSpool?.brand ?? traySlot?.brand) : undefined,
-      colorName: isLoaded ? (snapSlot?.colorName ?? filSlot?.colorName ?? slotSpool?.colorName ?? traySlot?.colorName) : undefined,
-      colorHex: isLoaded ? (snapSlot?.colorHex ?? filSlot?.colorHex ?? slotSpool?.colorHex ?? traySlot?.colorHex) : undefined,
-      material: isLoaded ? (snapSlot?.material ?? filSlot?.material ?? slotSpool?.material ?? traySlot?.material) : undefined,
-      // Remaining grams are from spool table (currentWeightG) for loaded trays.
-      weight: isLoaded ? (slotSpool?.currentWeightG ?? snapSlot?.weight) : undefined,
-      plannedGrams: plannedGramsForSlot(job, slot),
-      usedGrams: usedGramsForSlot(job, slot),
-      isActive: activeSlots.includes(slot) && slot === ((job.filaments ?? [])
-        .filter(f => f.spoolId === job.spoolId && (f.slotIndex >= 0 || f.slotIndex === 254))
-        .sort((a, b) => b.gramsUsed - a.gramsUsed)[0]?.slotIndex ?? activeSlots[0]),
-    } as LoadedSpoolSnapshot
-  })
+  // Mid-print runout may produce multiple real spools on one tray — emit one chip per filament.
+  const loadedFromJob: LoadedSpoolSnapshot[] = hasMultiSeg
+    ? (() => {
+        const primarySlot = filaments
+          .filter(f => f.spoolId === job.spoolId)
+          .sort((a, b) => b.gramsUsed - a.gramsUsed)[0]?.slotIndex
+          ?? activeSlots[0]
+        const fromFilaments = filaments
+          .filter(f => slotsToShow.includes(f.slotIndex) || activeSlots.includes(f.slotIndex))
+          .sort((a, b) => a.slotIndex - b.slotIndex || b.gramsUsed - a.gramsUsed)
+          .map(f => {
+            const slotSpool = f.spoolId ? spoolById.get(f.spoolId) : undefined
+            const snapSlot = bySlotFromSnapshot.get(f.slotIndex)
+            return {
+              slot: f.slotIndex,
+              isLoaded: !!f.spoolId,
+              brand: slotSpool?.brand ?? snapSlot?.brand,
+              colorName: f.colorName ?? slotSpool?.colorName ?? snapSlot?.colorName,
+              colorHex: f.colorHex ?? slotSpool?.colorHex ?? snapSlot?.colorHex,
+              material: f.material ?? slotSpool?.material ?? snapSlot?.material,
+              weight: slotSpool?.currentWeightG ?? snapSlot?.weight,
+              plannedGrams: f.gramsUsed > 0 ? f.gramsUsed : plannedGramsForSlot(job, f.slotIndex),
+              usedGrams: f.gramsUsed > 0 ? f.gramsUsed : undefined,
+              isActive: activeSlots.includes(f.slotIndex) && f.slotIndex === primarySlot,
+            } as LoadedSpoolSnapshot
+          })
+        // Keep empty AMS tray placeholders when we only have segments for some trays.
+        if (!printer?.hasAms) return fromFilaments
+        const seen = new Set(fromFilaments.map(s => s.slot))
+        const empties = slotsToShow
+          .filter(slot => !seen.has(slot))
+          .map(slot => ({
+            slot,
+            isLoaded: false,
+            plannedGrams: plannedGramsForSlot(job, slot),
+            usedGrams: usedGramsForSlot(job, slot),
+            isActive: false,
+          } as LoadedSpoolSnapshot))
+        return [...fromFilaments, ...empties].sort((a, b) => a.slot - b.slot)
+      })()
+    : slotsToShow.map(slot => {
+      const snapSlot = bySlotFromSnapshot.get(slot)
+      const filSlot = filaments.find(f => f.slotIndex === slot)
+      const traySlot = printer ? pickerTrayForSlot(printer, slot, job.spoolId) : null
+      const slotSpoolId = filSlot?.spoolId ?? spoolIdForPrinterSlot(printer, slot)
+      const slotSpool = slotSpoolId ? spoolById.get(slotSpoolId) : undefined
+      // DB-only truth: loaded means we have a linked spool id
+      // from PrintJobFilaments (preferred) or Printers.Tray*SpoolId.
+      const isLoaded = !!slotSpoolId
+      return {
+        slot,
+        isLoaded,
+        brand: isLoaded ? (snapSlot?.brand ?? slotSpool?.brand ?? traySlot?.brand) : undefined,
+        colorName: isLoaded ? (snapSlot?.colorName ?? filSlot?.colorName ?? slotSpool?.colorName ?? traySlot?.colorName) : undefined,
+        colorHex: isLoaded ? (snapSlot?.colorHex ?? filSlot?.colorHex ?? slotSpool?.colorHex ?? traySlot?.colorHex) : undefined,
+        material: isLoaded ? (snapSlot?.material ?? filSlot?.material ?? slotSpool?.material ?? traySlot?.material) : undefined,
+        // Remaining grams are from spool table (currentWeightG) for loaded trays.
+        weight: isLoaded ? (slotSpool?.currentWeightG ?? snapSlot?.weight) : undefined,
+        plannedGrams: plannedGramsForSlot(job, slot),
+        usedGrams: usedGramsForSlot(job, slot),
+        isActive: activeSlots.includes(slot) && slot === (filaments
+          .filter(f => f.spoolId === job.spoolId && (f.slotIndex >= 0 || f.slotIndex === 254))
+          .sort((a, b) => b.gramsUsed - a.gramsUsed)[0]?.slotIndex ?? activeSlots[0]),
+      } as LoadedSpoolSnapshot
+    })
   const base: ActivitySnapshot = {
     ...(a.snapshot ?? {}),
     brand:         job.spoolBrand     ?? a.snapshot?.brand,

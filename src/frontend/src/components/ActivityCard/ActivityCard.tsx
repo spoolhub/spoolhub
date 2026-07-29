@@ -142,9 +142,12 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
   const formatGrams = (grams: number): string => grams.toFixed(2)
 
   const printEstimatedMins = (
-    (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintPaused') && snap?.estimatedMins
+    (activity.eventType === 'PrintStarted'
+      || activity.eventType === 'PrintPaused'
+      || activity.eventType === 'PrintFailed')
+    && snap?.estimatedMins
   ) ? snap.estimatedMins : null
-  const printDurationMins = activity.eventType === 'PrintCompleted'
+  const printDurationMins = (activity.eventType === 'PrintCompleted' || activity.eventType === 'PrintFailed')
     ? (snap?.durationMins ?? null)
     : null
 
@@ -302,6 +305,10 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
 
     const rowDetail = (() => {
       if (isPrintEvent) {
+        // Print started / failed: printer name only in DETAIL
+        if (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintFailed') {
+          return <span className={styles.flatPrinterName}>{activity.resourceName}</span>
+        }
         return (
           <>
             <span className={styles.flatPrinterName}>{activity.resourceName}</span>
@@ -348,6 +355,53 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
         const isStartedLike = activity.eventType === 'PrintStarted'
           || activity.eventType === 'PrintPaused'
           || activity.eventType === 'PrintResumed'
+        // Print started INFO: file name · ~grams will use · duration only
+        if (activity.eventType === 'PrintStarted') {
+          const hasFile = !!fileLabel
+          const hasGrams = printPlannedGrams != null && printPlannedGrams > 0
+          const hasDur = printEstimatedMins != null && printEstimatedMins > 0
+          return (
+            <>
+              {hasFile && <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>}
+              {!hasFile && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
+              {hasGrams && (
+                <>
+                  {(hasFile || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.flatUsedBadge}>~{formatGrams(printPlannedGrams!)}g</span>
+                  <span className={styles.flatUsedLabel}>{t('activityCard.willUse')}</span>
+                </>
+              )}
+              {hasDur && (
+                <>
+                  {(hasFile || hasGrams || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
+                  <span className={styles.flatEstTime}>{formatMins(printEstimatedMins!)}</span>
+                </>
+              )}
+            </>
+          )
+        }
+        // Print failed INFO: file name · duration only
+        if (activity.eventType === 'PrintFailed') {
+          const failedDur = (printEstimatedMins != null && printEstimatedMins > 0)
+            ? printEstimatedMins
+            : (printDurationMins != null && printDurationMins > 0 ? printDurationMins : null)
+          const hasFile = !!fileLabel
+          const hasDur = failedDur != null && failedDur > 0
+          return (
+            <>
+              {hasFile && <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>}
+              {!hasFile && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
+              {hasDur && (
+                <>
+                  {(hasFile || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
+                  <span className={styles.flatEstTime}>{formatMins(failedDur!)}</span>
+                </>
+              )}
+            </>
+          )
+        }
         return (
           <>
             {isStartedLike && printEstimatedMins != null && printEstimatedMins > 0 && (
@@ -389,7 +443,7 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
                 ))) && (
                   <span className={styles.flatSep}>·</span>
                 )}
-                <span className={styles.rowFile}>{fileLabel}</span>
+                <span className={styles.rowFile} title={fileLabel}>{fileLabel}</span>
               </>
             )}
             {!fileLabel && snap?.printJobId && <span className={styles.flatFileSkeleton} />}

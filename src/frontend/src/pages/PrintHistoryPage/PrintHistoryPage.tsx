@@ -201,7 +201,32 @@ function buildUsageRows(
   }
 
   if (activeTrays.length > 0) {
-    const bySlot = new Map((job.filaments ?? []).map(f => [f.slotIndex, f]))
+    const activeSet = new Set(activeTrays.map(t => t.slotIndex))
+    const segs = (job.filaments ?? []).filter(f => activeSet.has(f.slotIndex))
+    const hasMultiSeg = segs.length > activeTrays.length
+      || [...activeSet].some(s => segs.filter(f => f.slotIndex === s).length > 1)
+
+    // Mid-print runout: multiple real spools on one tray — one History row per filament segment.
+    if (hasMultiSeg && segs.length > 0) {
+      return segs
+        .slice()
+        .sort((a, b) => a.slotIndex - b.slotIndex || b.gramsUsed - a.gramsUsed)
+        .map((f: PrintJobFilamentResponse) => {
+          const traySpool = printerTraySpool(printer, f.slotIndex)
+          return {
+            key: f.id,
+            spoolId: f.spoolId ?? traySpool?.id ?? null,
+            colorHex: f.colorHex ?? traySpool?.colorHex ?? null,
+            colorName: f.colorName ?? traySpool?.colorName ?? '—',
+            material: f.material
+              ?? (traySpool ? [traySpool.brand, traySpool.material].filter(Boolean).join(' · ') || null : null),
+            slotIndex: f.slotIndex,
+            grams: f.gramsUsed,
+          }
+        })
+    }
+
+    const bySlot = new Map(segs.map(f => [f.slotIndex, f]))
     const single = activeTrays.length === 1
     return activeTrays.map(t => {
       const f = bySlot.get(t.slotIndex)

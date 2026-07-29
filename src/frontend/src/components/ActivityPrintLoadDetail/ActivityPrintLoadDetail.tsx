@@ -45,28 +45,31 @@ export default function ActivityPrintLoadDetail({ snap, leadingSep = true, grams
   }
 
   if (hasAms && loaded.length > 0) {
-    const bySlot = new Map(loaded.map(s => [s.slot, s]))
-    const slots = [0, 1, 2, 3]
+    const multiSeg = [0, 1, 2, 3].some(slot => loaded.filter(s => s.slot === slot && s.isLoaded).length > 1)
+    // Mid-print runout: show every real spool segment (may repeat T1, T1, …).
+    const chips = multiSeg
+      ? loaded
+          .filter(s => s.isLoaded || (s.usedGrams != null && s.usedGrams > 0) || (s.plannedGrams != null && s.plannedGrams > 0))
+          .sort((a, b) => a.slot - b.slot)
+      : [0, 1, 2, 3].map(slot => loaded.find(s => s.slot === slot) ?? { slot, isLoaded: false } as LoadedSpoolSnapshot)
+
     return (
       <>
         {sep}
-        {slots.map((slot, idx) => {
-          const s = bySlot.get(slot)
-          return (
-            <span key={slot} className={styles.trayLoadChip}>
-              {idx > 0 && <span className={styles.flatSep}>|</span>}
-              <span className={styles.flatDesc}>{trayLabel(slot)}</span>
-              {s?.isLoaded ? (
-                <SpoolIcon color={s.colorHex ?? '#9ca3af'} size={16} />
-              ) : null}
-              <span className={styles.flatWeightSplit}>
-                <span className={styles.flatWeightPrimary}>{displayGrams(s)}</span>
-                <span className={styles.flatWeightSep}>/</span>
-                <span className={styles.flatWeightSecondary}>{formatWeight(s?.weight) ?? '—'}</span>
-              </span>
+        {chips.map((s, idx) => (
+          <span key={`${s.slot}-${s.colorHex ?? 'empty'}-${s.usedGrams ?? s.plannedGrams ?? 0}-${idx}`} className={styles.trayLoadChip}>
+            {idx > 0 && <span className={styles.flatSep}>|</span>}
+            <span className={styles.flatDesc}>{trayLabel(s.slot)}</span>
+            {s.isLoaded ? (
+              <SpoolIcon color={s.colorHex ?? '#9ca3af'} size={16} />
+            ) : null}
+            <span className={styles.flatWeightSplit}>
+              <span className={styles.flatWeightPrimary}>{displayGrams(s)}</span>
+              <span className={styles.flatWeightSep}>/</span>
+              <span className={styles.flatWeightSecondary}>{formatWeight(s?.weight) ?? '—'}</span>
             </span>
-          )
-        })}
+          </span>
+        ))}
       </>
     )
   }

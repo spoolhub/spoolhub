@@ -115,7 +115,15 @@ public class MqttMessageProcessor(
             }
         }
 
+        // Snapshot tray→spool links before AMS sync may clear/replace them mid-print.
+        var printerBeforeAms = await printerRepository.GetByIdAsync(printerId);
+        var traySpoolsBeforeAms = SnapshotTraySpoolIds(printerBeforeAms);
+
         await amsMqttSyncService.SyncFromMqttAsync(printerId, print);
+
+        // When a tray empties or a different spool is loaded during an active job,
+        // close a usage segment on the previous real spool (History/Activity + finish deduct).
+        await ReconcileMidPrintSpoolChangesAsync(printerId, traySpoolsBeforeAms);
 
         var prev = statusService.GetStatus(printerId);
 
@@ -521,37 +529,54 @@ public class MqttMessageProcessor(
 
             // Persist cloud/slice tray grams onto the PrintJob before close so finish
             // deduction reads Tray*Active / Tray*Weight from the job itself.
-            var trayGrams = await TryResolveSlicerTrayGramsAsync(
-                printerId, printerForAms, bestName ?? jobToClose.GcodeFileName, mqttTaskId,
-                forActivePrint: false, jobToClose);
-
-            // If cloud/FTP missed this print, use grams already stored on the PrintJob row.
-            if (trayGrams.Count == 0)
-                trayGrams = CollectJobTrayGrams(jobToClose);
-
-            if (closeState == "FINISH")
+            // Mid-print runout already closed real-spool segments — don't rewrite them away.
+            var hasMidPrintSegments = jobToClose.Filaments.Any(f => IsClosedMidPrintSegment(f, printerForAms));
+            if (!hasMidPrintSegments)
             {
-                if (trayGrams.Count > 0)
-                {
-                    await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, trayGrams, traySpoolMap);
-                    // Activity / job total = planned tray sum (not a single-spool dump).
-                    grams = trayGrams.Values.Where(g => g > 0).Sum();
-                }
-                else
-                {
-                    // Fall back to AMS remain % deltas per tray — write onto the job, then deduct from job.
-                    var trayDeductions = await TryResolveAmsTrayDeductionsAsync(printerId, printerForAms, amsRemain);
-                    if (trayDeductions.Count > 0)
-                    {
-                        var remainGrams = trayDeductions.ToDictionary(d => d.TrayIndex, d => d.Grams);
-                        await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, remainGrams, traySpoolMap);
-                        grams = trayDeductions.Sum(d => d.Grams);
-                    }
+                var trayGrams = await TryResolveSlicerTrayGramsAsync(
+                    printerId, printerForAms, bestName ?? jobToClose.GcodeFileName, mqttTaskId,
+                    forActivePrint: false, jobToClose);
 
-                    // Fall back to total grams (cloud weight / FTP gcode mm) — single-spool only.
-                    if (grams is null)
-                        grams = await ResolveGramsAsync(printerId, bestName, mqttTaskId);
+                // If cloud/FTP missed this print, use grams already stored on the PrintJob row.
+                if (trayGrams.Count == 0)
+                    trayGrams = CollectJobTrayGrams(jobToClose);
+
+                if (closeState == "FINISH")
+                {
+                    if (trayGrams.Count > 0)
+                    {
+                        await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, trayGrams, traySpoolMap);
+                        // Activity / job total = planned tray sum (not a single-spool dump).
+                        grams = trayGrams.Values.Where(g => g > 0).Sum();
+                    }
+                    else
+                    {
+                        // Fall back to AMS remain % deltas per tray — write onto the job, then deduct from job.
+                        var trayDeductions = await TryResolveAmsTrayDeductionsAsync(printerId, printerForAms, amsRemain);
+                        if (trayDeductions.Count > 0)
+                        {
+                            var remainGrams = trayDeductions.ToDictionary(d => d.TrayIndex, d => d.Grams);
+                            await ApplyEstimatedTrayGramsAsync(jobToClose, printerForAms, remainGrams, traySpoolMap);
+                            grams = trayDeductions.Sum(d => d.Grams);
+                        }
+
+                        // Fall back to total grams (cloud weight / FTP gcode mm) — single-spool only.
+                        if (grams is null)
+                            grams = await ResolveGramsAsync(printerId, bestName, mqttTaskId);
+                    }
                 }
+            }
+            else if (closeState == "FINISH")
+            {
+                // Closed mid-print segments + remaining Tray*Weight (leftover for the live spool).
+                var closedSum = jobToClose.Filaments
+                    .Where(f => f.GramsUsed > 0 && IsClosedMidPrintSegment(f, printerForAms))
+                    .Sum(f => f.GramsUsed);
+                var remainingSum = EnumerateActiveJobTrays(jobToClose)
+                    .Sum(t => GetJobTrayWeight(jobToClose, t) ?? 0f);
+                grams = closedSum + remainingSum;
+                if (grams <= 0)
+                    grams = await ResolveGramsAsync(printerId, bestName, mqttTaskId);
             }
         }
         else if (closeState == "FINISH")
@@ -1175,9 +1200,18 @@ public class MqttMessageProcessor(
             job.SpoolId ??= printer.ExtraSpoolId;
         }
 
+        // Preserve mid-print closed segments (spool no longer on the live tray).
+        var closedSegments = job.Filaments
+            .Where(f => IsClosedMidPrintSegment(f, printer))
+            .Select(CloneFilamentRow)
+            .ToList();
+
         // Once estimated grams are on filament rows, don't rewrite them — only tray flags/weights.
+        // Still re-attach closed segments if a rewrite path cleared them earlier.
         if (job.EstimatedGrams is > 0 && job.Filaments.Any(f => f.GramsUsed > 0))
         {
+            if (RestoreClosedSegments(job, closedSegments))
+                dirty = true;
             if (dirty)
             {
                 job.LastUpdatedAt = DateTime.UtcNow;
@@ -1188,6 +1222,8 @@ public class MqttMessageProcessor(
 
         if (preferredSpoolId is null && !wantExtra)
         {
+            if (RestoreClosedSegments(job, closedSegments))
+                dirty = true;
             if (dirty)
             {
                 job.LastUpdatedAt = DateTime.UtcNow;
@@ -1198,6 +1234,8 @@ public class MqttMessageProcessor(
 
         if (trays.Count == 0 && !wantExtra)
         {
+            if (RestoreClosedSegments(job, closedSegments))
+                dirty = true;
             if (dirty)
             {
                 job.LastUpdatedAt = DateTime.UtcNow;
@@ -1209,14 +1247,21 @@ public class MqttMessageProcessor(
         var plannedSlots = new SortedSet<int>(trays);
         if (wantExtra) plannedSlots.Add(254);
 
+        // Live tray set (ignore closed mid-print rows when deciding whether to rewrite).
+        var liveSlotSet = job.Filaments
+            .Where(f => (f.SlotIndex >= 0 || f.SlotIndex == 254) && !IsClosedMidPrintSegment(f, printer))
+            .Select(f => f.SlotIndex)
+            .ToHashSet();
+
         // Rewrite filament rows only when the tray set changes — not when we only flip Active flags.
         var traysChanged =
-            job.Filaments.Count == 0
-            || !plannedSlots.SetEquals(job.Filaments.Where(f => f.SlotIndex >= 0 || f.SlotIndex == 254)
-                .Select(f => f.SlotIndex));
+            liveSlotSet.Count == 0
+            || !plannedSlots.SetEquals(liveSlotSet);
 
         if (!traysChanged)
         {
+            if (RestoreClosedSegments(job, closedSegments))
+                dirty = true;
             if (dirty)
             {
                 job.LastUpdatedAt = DateTime.UtcNow;
@@ -1227,9 +1272,13 @@ public class MqttMessageProcessor(
 
         var priorGrams = job.Filaments
             .Where(f => f.SlotIndex >= 0 || f.SlotIndex == 254)
-            .ToDictionary(f => f.SlotIndex, f => f.GramsUsed);
+            .GroupBy(f => f.SlotIndex)
+            .ToDictionary(g => g.Key, g => g.Sum(f => f.GramsUsed));
 
         job.Filaments.Clear();
+        foreach (var closed in closedSegments)
+            job.Filaments.Add(closed);
+
         PrintJobFilament? primary = null;
         foreach (var trayIndex in plannedSlots)
         {
@@ -1238,8 +1287,12 @@ public class MqttMessageProcessor(
             var spool = await spoolRepository.GetByIdAsync(spoolId.Value);
             if (spool is null) continue;
 
+            // Remaining plan after mid-print closes — Tray*Weight is reduced when a segment closes.
             var grams = GetJobTrayWeight(job, trayIndex)
                         ?? (priorGrams.TryGetValue(trayIndex, out var pg) ? pg : 0f);
+            var closedForTray = closedSegments.Where(f => f.SlotIndex == trayIndex).Sum(f => f.GramsUsed);
+            if (closedForTray > 0 && GetJobTrayWeight(job, trayIndex) is null)
+                grams = Math.Max(0, grams - closedForTray);
 
             var row = new PrintJobFilament
             {
@@ -1257,19 +1310,223 @@ public class MqttMessageProcessor(
             primary ??= row;
         }
 
-        if (primary is null && !dirty) return;
+        if (primary is null && closedSegments.Count == 0 && !dirty) return;
 
         job.LastUpdatedAt = DateTime.UtcNow;
         await printJobRepository.UpdateAsync(job);
         logger.LogInformation(
-            "Synced AMS trays onto job {JobId}: primary {Tray} spool {SpoolId}; active=[{Active}]",
+            "Synced AMS trays onto job {JobId}: primary {Tray} spool {SpoolId}; active=[{Active}]; closedSegments={Closed}",
             job.Id,
             primaryTray == 254 ? "Extra" : $"T{primaryTray + 1}",
             preferredSpoolId,
             string.Join(", ", EnumerateActiveJobTrays(job).Select(t =>
                 t == 254
                     ? $"Extra:{(GetJobTrayWeight(job, t) is float ew ? $"{ew:F1}g" : "—")}"
-                    : $"T{t + 1}:{(GetJobTrayWeight(job, t) is float w ? $"{w:F1}g" : "—")}")));
+                    : $"T{t + 1}:{(GetJobTrayWeight(job, t) is float w ? $"{w:F1}g" : "—")}")),
+            closedSegments.Count);
+    }
+
+    private static bool IsClosedMidPrintSegment(PrintJobFilament filament, Printer printer)
+    {
+        if (filament.SpoolId is not Guid sid) return false;
+        if (filament.SlotIndex is < 0 and not 254) return false;
+        return GetTraySpoolId(printer, filament.SlotIndex) != sid;
+    }
+
+    private static PrintJobFilament CloneFilamentRow(PrintJobFilament f) => new()
+    {
+        Id = Guid.NewGuid(),
+        PrintJobId = f.PrintJobId,
+        SpoolId = f.SpoolId,
+        ColorName = f.ColorName,
+        ColorHex = f.ColorHex,
+        Material = f.Material,
+        GramsUsed = f.GramsUsed,
+        SlotIndex = f.SlotIndex,
+    };
+
+    private static bool RestoreClosedSegments(PrintJob job, List<PrintJobFilament> closedSegments)
+    {
+        if (closedSegments.Count == 0) return false;
+        var dirty = false;
+        foreach (var closed in closedSegments)
+        {
+            if (job.Filaments.Any(f =>
+                    f.SlotIndex == closed.SlotIndex
+                    && f.SpoolId == closed.SpoolId
+                    && Math.Abs(f.GramsUsed - closed.GramsUsed) < 0.01f))
+                continue;
+            job.Filaments.Add(CloneFilamentRow(closed));
+            dirty = true;
+        }
+        return dirty;
+    }
+
+    private static Dictionary<int, Guid> SnapshotTraySpoolIds(Printer? printer)
+    {
+        var map = new Dictionary<int, Guid>();
+        if (printer is null) return map;
+        foreach (var tray in new[] { 0, 1, 2, 3, 254 })
+        {
+            if (GetTraySpoolId(printer, tray) is Guid id)
+                map[tray] = id;
+        }
+        return map;
+    }
+
+    /// <summary>
+    /// After AMS sync clears or replaces a tray spool during an active print, attribute the
+    /// grams used so far to that real spool and leave the remaining Tray*Weight for the next spool.
+    /// </summary>
+    private async Task ReconcileMidPrintSpoolChangesAsync(
+        Guid printerId,
+        IReadOnlyDictionary<int, Guid> traySpoolsBefore)
+    {
+        if (traySpoolsBefore.Count == 0) return;
+
+        var job = await printJobRepository.GetActiveByPrinterIdAsync(printerId);
+        if (job is null || job.FilamentDeducted) return;
+        if (job.Status is not (PrintJobStatus.Running or PrintJobStatus.Paused)) return;
+
+        var printer = await printerRepository.GetByIdAsync(printerId);
+        if (printer is null) return;
+
+        var dirty = false;
+        foreach (var (trayIndex, oldSpoolId) in traySpoolsBefore)
+        {
+            var newSpoolId = GetTraySpoolId(printer, trayIndex);
+            if (newSpoolId == oldSpoolId) continue;
+
+            // Ignore unload of trays this job never used (user restocking another slot).
+            if (!IsJobTrayActive(job, trayIndex)
+                && GetJobTrayWeight(job, trayIndex) is not > 0
+                && !job.Filaments.Any(f => f.SlotIndex == trayIndex && f.GramsUsed > 0))
+                continue;
+
+            if (await CloseMidPrintTraySpoolAsync(job, printer, trayIndex, oldSpoolId))
+                dirty = true;
+        }
+
+        if (dirty)
+        {
+            job.LastUpdatedAt = DateTime.UtcNow;
+            await printJobRepository.UpdateAsync(job);
+        }
+    }
+
+    /// <summary>
+    /// Records a closed usage segment for <paramref name="oldSpoolId"/> on this tray and reduces
+    /// remaining <c>Tray*Weight</c> so finish deduction can attribute the rest to the new spool.
+    /// Does not deduct inventory yet — finish still owns FilamentDeducted.
+    /// </summary>
+    private async Task<bool> CloseMidPrintTraySpoolAsync(
+        PrintJob job,
+        Printer printer,
+        int trayIndex,
+        Guid oldSpoolId)
+    {
+        var spool = await spoolRepository.GetByIdAsync(oldSpoolId);
+        if (spool is null) return false;
+
+        // Idempotent: a still-full plan row looks "closed" once the tray empties
+        // (SpoolId != live). Detect a real prior close by leftover Tray*Weight
+        // differing from this spool's segment grams (plan was split), or by a full
+        // consume that cleared Tray*Weight while grams were already inventory-capped.
+        var existingGrams = job.Filaments
+            .Where(f => f.SlotIndex == trayIndex && f.SpoolId == oldSpoolId)
+            .Sum(f => f.GramsUsed);
+        var leftoverPlan = GetJobTrayWeight(job, trayIndex);
+        if (existingGrams > 0 && GetTraySpoolId(printer, trayIndex) != oldSpoolId)
+        {
+            if (leftoverPlan is float left && Math.Abs(left - existingGrams) > 0.01f)
+                return false;
+
+            // Full consume: TrayWeight cleared and segment already equals what we'd attribute.
+            if (leftoverPlan is null or <= 0)
+            {
+                var wouldUse = spool.CurrentWeightG > 0
+                    ? Math.Min(existingGrams, spool.CurrentWeightG)
+                    : existingGrams;
+                if (Math.Abs(existingGrams - wouldUse) < 0.01f)
+                    return false;
+            }
+        }
+
+        var remainingPlan = leftoverPlan
+            ?? existingGrams;
+        if (remainingPlan <= 0)
+            remainingPlan = job.Filaments.Where(f => f.SlotIndex == trayIndex).Sum(f => f.GramsUsed);
+
+        // Prefer SpoolHub inventory (e.g. 300g left while plan still needs 400g).
+        float used;
+        if (spool.CurrentWeightG > 0)
+            used = Math.Min(remainingPlan, spool.CurrentWeightG);
+        else if (remainingPlan > 0)
+            used = remainingPlan;
+        else
+            return false;
+
+        if (used <= 0) return false;
+
+        MarkJobTrayActive(job, trayIndex);
+
+        // Drop prior live/planned rows for this old spool on the tray; keep other trays + other segments.
+        var keep = job.Filaments
+            .Where(f => !(f.SlotIndex == trayIndex && f.SpoolId == oldSpoolId))
+            .Select(CloneFilamentRow)
+            .ToList();
+        job.Filaments.Clear();
+        foreach (var row in keep)
+            job.Filaments.Add(row);
+
+        job.Filaments.Add(new PrintJobFilament
+        {
+            Id = Guid.NewGuid(),
+            PrintJobId = job.Id,
+            SpoolId = spool.Id,
+            ColorName = spool.ColorName,
+            ColorHex = spool.ColorHex,
+            Material = spool.Material,
+            GramsUsed = used,
+            SlotIndex = trayIndex,
+        });
+
+        var leftover = Math.Max(0f, remainingPlan - used);
+        SetJobTrayWeight(job, trayIndex, leftover > 0 ? leftover : null);
+
+        // Live replacement already on the tray — snapshot it with remaining plan for History.
+        var liveId = GetTraySpoolId(printer, trayIndex);
+        if (liveId is Guid nextId && leftover > 0)
+        {
+            var next = await spoolRepository.GetByIdAsync(nextId);
+            if (next is not null
+                && !job.Filaments.Any(f => f.SlotIndex == trayIndex && f.SpoolId == nextId))
+            {
+                job.Filaments.Add(new PrintJobFilament
+                {
+                    Id = Guid.NewGuid(),
+                    PrintJobId = job.Id,
+                    SpoolId = next.Id,
+                    ColorName = next.ColorName,
+                    ColorHex = next.ColorHex,
+                    Material = next.Material,
+                    GramsUsed = leftover,
+                    SlotIndex = trayIndex,
+                });
+                job.SpoolId = next.Id;
+            }
+        }
+
+        logger.LogInformation(
+            "Mid-print spool change on job {JobId} tray {Tray}: closed spool {OldSpool} at {Used:F2}g; remaining plan {Left:F2}g → live {Live}",
+            job.Id,
+            trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}",
+            oldSpoolId,
+            used,
+            leftover,
+            liveId);
+
+        return true;
     }
 
     /// <summary>Marks a job tray Active=true. Spool stays on the Printer table.</summary>
@@ -1422,16 +1679,39 @@ public class MqttMessageProcessor(
         // Cloud/slice trays are the print plan (same source HA uses for print_weight attrs).
         job.AmsMapping = SerializeAmsMapping(planned.OrderBy(i => i).ToList());
 
+        // Keep mid-print closed segments (real spools that already left the tray).
+        var closedSegments = job.Filaments
+            .Where(f => IsClosedMidPrintSegment(f, printer))
+            .Select(CloneFilamentRow)
+            .ToList();
+        var closedByTray = closedSegments
+            .GroupBy(f => f.SlotIndex)
+            .ToDictionary(g => g.Key, g => g.Sum(f => f.GramsUsed));
+
         job.Filaments.Clear();
+        foreach (var closed in closedSegments)
+            job.Filaments.Add(closed);
+
         Domain.Models.Spool? primarySpool = null;
         float primaryGrams = -1;
         foreach (var trayIndex in planned.OrderBy(i => i))
         {
             var grams = trayGrams[trayIndex];
-            Guid? spoolId = null;
-            if (traySpoolMap is not null && traySpoolMap.TryGetValue(trayIndex, out var mapped))
+            var alreadyClosed = closedByTray.GetValueOrDefault(trayIndex);
+            // Cloud may send the full tray plan; CollectJobTrayGrams may already be leftover only.
+            if (alreadyClosed > 0)
+                grams = grams >= alreadyClosed - 0.01f
+                    ? Math.Max(0f, grams - alreadyClosed)
+                    : grams;
+
+            SetJobTrayWeight(job, trayIndex, grams > 0 ? grams : null);
+            if (grams <= 0) continue;
+
+            // Remaining plan always maps to the live printer spool (not a closed segment).
+            Guid? spoolId = GetTraySpoolId(printer, trayIndex);
+            if (spoolId is null && traySpoolMap is not null && traySpoolMap.TryGetValue(trayIndex, out var mapped)
+                && !closedSegments.Any(f => f.SlotIndex == trayIndex && f.SpoolId == mapped))
                 spoolId = mapped;
-            spoolId ??= GetTraySpoolId(printer, trayIndex);
 
             Domain.Models.Spool? spool = null;
             if (spoolId is Guid sid)
@@ -1463,6 +1743,7 @@ public class MqttMessageProcessor(
                 spool?.Id);
         }
 
+        job.EstimatedGrams = job.Filaments.Where(f => f.GramsUsed > 0).Sum(f => f.GramsUsed);
         if (primarySpool is not null)
             job.SpoolId = primarySpool.Id;
 
@@ -2121,10 +2402,9 @@ public class MqttMessageProcessor(
 
     /// <summary>
     /// On FINISH inventory deduction (source of truth):
-    /// 1. PrintJob Tray*Active → which trays were used
-    /// 2. PrintJob Tray*Weight → grams to subtract
-    /// 3. Printer Tray*SpoolId → which spool is loaded in that tray
-    /// Then subtract each tray's weight from that tray's spool.
+    /// 1. Closed mid-print filament segments (real spool that left the tray) → subtract those grams
+    /// 2. Remaining PrintJob Tray*Weight → subtract from the live Printer Tray*SpoolId
+    /// Then rebuild filament rows for History / Activity (may be multiple spools per tray).
     /// </summary>
     private async Task<Domain.Models.Spool?> DeductInventoryFromPrintJobAsync(PrintJob job, Printer? printer)
     {
@@ -2135,6 +2415,10 @@ public class MqttMessageProcessor(
         }
 
         // Snapshot filament color hints before we rebuild rows (optional UI only).
+        var priorBySpool = job.Filaments
+            .Where(f => f.SpoolId is not null)
+            .GroupBy(f => f.SpoolId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
         var priorBySlot = job.Filaments
             .Where(f => f.SlotIndex >= 0 || f.SlotIndex == 254)
             .GroupBy(f => f.SlotIndex)
@@ -2153,23 +2437,66 @@ public class MqttMessageProcessor(
         // Deduct FIRST (atomic weight updates) before mutating the job graph so filament
         // Clear()/SaveChanges cannot roll back spool weight writes.
         var deductedRows = new List<(int Tray, float Grams, Domain.Models.Spool? Spool, Guid? SpoolId)>();
+        var deductedKeys = new HashSet<(int Tray, Guid SpoolId)>();
+
+        // Closed mid-print segments: spool no longer on the live tray assignment.
+        foreach (var segment in job.Filaments
+                     .Where(f => f.GramsUsed > 0 && IsClosedMidPrintSegment(f, printer))
+                     .OrderBy(f => f.SlotIndex))
+        {
+            if (segment.SpoolId is not Guid sid) continue;
+            if (!deductedKeys.Add((segment.SlotIndex, sid))) continue;
+
+            var traySpool = await DeductFromSpoolAsync(sid, segment.GramsUsed);
+            if (traySpool is null)
+                logger.LogWarning(
+                    "Finish deduct job {JobId} tray {Tray}: closed-segment spool {SpoolId} not found",
+                    job.Id, segment.SlotIndex == 254 ? "Extra" : $"T{segment.SlotIndex + 1}", sid);
+
+            deductedRows.Add((segment.SlotIndex, segment.GramsUsed, traySpool, sid));
+            logger.LogInformation(
+                "Finish deduct job {JobId}: mid-print segment tray {Tray} {Grams:F2}g → spool {SpoolId}",
+                job.Id,
+                segment.SlotIndex == 254 ? "Extra" : $"T{segment.SlotIndex + 1}",
+                segment.GramsUsed,
+                sid);
+        }
+
         foreach (var trayIndex in activeTrays.OrderBy(t => t))
         {
-            // 2) Grams from PrintJob Tray*Weight.
+            // Remaining grams after mid-print closes (Tray*Weight reduced when a segment closed).
             var grams = GetJobTrayWeight(job, trayIndex) ?? 0f;
+            var liveSpoolId = GetTraySpoolId(printer, trayIndex);
+
+            // No mid-print switch: fall back to live filament row when TrayWeight is empty.
+            if (grams <= 0 && liveSpoolId is Guid liveForFallback)
+            {
+                grams = job.Filaments
+                    .Where(f => f.SlotIndex == trayIndex && f.SpoolId == liveForFallback)
+                    .Sum(f => f.GramsUsed);
+            }
+
             if (grams <= 0)
             {
+                // Tray only had closed segments — nothing left for the live spool.
+                if (deductedRows.Any(r => r.Tray == trayIndex))
+                    continue;
+
                 logger.LogWarning(
                     "Finish deduct job {JobId} tray {Tray}: Active but TrayWeight is empty — skip",
                     job.Id, trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}");
                 continue;
             }
 
-            // 3) Spool from Printer tray assignment (loaded AMS slot).
-            var spoolId = GetTraySpoolId(printer, trayIndex);
             Domain.Models.Spool? traySpool = null;
-            if (spoolId is Guid sid)
+            if (liveSpoolId is Guid sid)
             {
+                if (!deductedKeys.Add((trayIndex, sid)))
+                {
+                    // Already deducted this live spool via a segment row that still matched — skip.
+                    continue;
+                }
+
                 traySpool = await DeductFromSpoolAsync(sid, grams);
                 if (traySpool is null)
                     logger.LogWarning(
@@ -2183,27 +2510,30 @@ public class MqttMessageProcessor(
                     job.Id, trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}", grams);
             }
 
-            deductedRows.Add((trayIndex, grams, traySpool, spoolId));
+            deductedRows.Add((trayIndex, grams, traySpool, liveSpoolId));
             logger.LogInformation(
                 "Finish deduct job {JobId}: PrintJob.{Tray}Active + TrayWeight={Grams:F2}g → Printer spool {SpoolId}",
                 job.Id,
                 trayIndex == 254 ? "Extra" : $"T{trayIndex + 1}",
                 grams,
-                spoolId);
+                liveSpoolId);
         }
 
         if (deductedRows.Count == 0)
             return null;
 
-        // Rebuild filament snapshot rows for History / spool drawer (per-tray grams + spool).
+        // Rebuild filament snapshot rows for History / spool drawer (per-segment grams + spool).
         job.Filaments.Clear();
         Domain.Models.Spool? heaviest = null;
         var heaviestGrams = -1f;
         var total = 0f;
 
-        foreach (var (trayIndex, grams, traySpool, spoolId) in deductedRows)
+        foreach (var (trayIndex, grams, traySpool, spoolId) in deductedRows.OrderBy(r => r.Tray))
         {
-            priorBySlot.TryGetValue(trayIndex, out var prior);
+            priorBySlot.TryGetValue(trayIndex, out var priorSlot);
+            PrintJobFilament? priorForSpool = spoolId is Guid sid2 && priorBySpool.TryGetValue(sid2, out var pr)
+                ? pr
+                : null;
             var (mqttColorName, mqttColorHex, mqttMaterial) = GetTrayMqttHint(printer, trayIndex);
 
             job.Filaments.Add(new PrintJobFilament
@@ -2211,9 +2541,9 @@ public class MqttMessageProcessor(
                 Id = Guid.NewGuid(),
                 PrintJobId = job.Id,
                 SpoolId = traySpool?.Id ?? spoolId,
-                ColorName = traySpool?.ColorName ?? prior?.ColorName ?? mqttColorName,
-                ColorHex = traySpool?.ColorHex ?? prior?.ColorHex ?? mqttColorHex,
-                Material = traySpool?.Material ?? prior?.Material ?? mqttMaterial,
+                ColorName = traySpool?.ColorName ?? priorForSpool?.ColorName ?? priorSlot?.ColorName ?? mqttColorName,
+                ColorHex = traySpool?.ColorHex ?? priorForSpool?.ColorHex ?? priorSlot?.ColorHex ?? mqttColorHex,
+                Material = traySpool?.Material ?? priorForSpool?.Material ?? priorSlot?.Material ?? mqttMaterial,
                 GramsUsed = grams,
                 SlotIndex = trayIndex,
             });

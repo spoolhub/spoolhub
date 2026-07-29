@@ -81,10 +81,21 @@ export default function AddSpoolProfilePage() {
     setColorName('')
   }, [])
 
-  const filteredMats = brand ? [...new Set(filaments.filter(f => f.brand === brand).map(f => f.material))] : []
-  const filteredColors = brand && material ? [...new Set(filaments.filter(f => f.brand === brand && f.material === material).map(f => f.colorName ?? ''))] : []
+  const catalogProduct = (f: FilamentProfile) => f.filamentName?.trim() || f.material
+  const filteredMats = brand
+    ? [...new Set(filaments.filter(f => f.brand === brand).map(catalogProduct))]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b))
+    : []
+  const filteredColors = brand && material
+    ? [...new Set(filaments
+        .filter(f => f.brand === brand && catalogProduct(f) === material)
+        .map(f => f.colorName ?? ''))]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b))
+    : []
   const matched = brand && material
-    ? filaments.filter(f => f.brand === brand && f.material === material && (!colorName || f.colorName === colorName))
+    ? filaments.filter(f => f.brand === brand && catalogProduct(f) === material && (!colorName || f.colorName === colorName))
     : []
 
   function pickFilament(f: FilamentProfile) {
@@ -104,9 +115,9 @@ export default function AddSpoolProfilePage() {
     setSaving(true)
     try {
       await spoolProfilesApi.add({
-        name: `${selectedFilament.brand} ${selectedFilament.material}${selectedFilament.colorName ? ' ' + selectedFilament.colorName : ''}`,
+        name: `${selectedFilament.brand} ${selectedFilament.filamentName?.trim() || selectedFilament.material}${selectedFilament.colorName ? ' ' + selectedFilament.colorName : ''}`,
         brand: selectedFilament.brand,
-        material: selectedFilament.material,
+        material: selectedFilament.filamentName?.trim() || selectedFilament.material,
         colorName: selectedFilament.colorName ?? '',
         colorHex: selectedFilament.colorHex ?? '#ffffff',
         initialWeightG: parseFloat(initialWeightG) || 1000,
@@ -168,7 +179,7 @@ export default function AddSpoolProfilePage() {
                         <div className={styles.filaName}>{f.colorName || f.filamentName}</div>
                         <div className={styles.filaBrand}>{f.brand}</div>
                       </div>
-                      <span className={styles.filaMatBadge}>{f.material}</span>
+                      <span className={styles.filaMatBadge}>{f.filamentName || f.material}</span>
                     </div>
                   </div>
                 </div>
@@ -195,7 +206,7 @@ export default function AddSpoolProfilePage() {
           <div className={styles.selectedInfo}>
             <div className="b" style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-.01em' }}>{f.brand}</div>
             <div className="c" style={{ fontSize: 12.5, color: 'var(--muted)' }}>{f.colorName || f.filamentName}</div>
-            <div className={styles.tags}><span className={styles.tag}>{f.material}</span></div>
+            <div className={styles.tags}><span className={styles.tag}>{f.filamentName?.trim() || f.material}</span></div>
           </div>
           <button className={`${styles.changeBtn} ${styles.changeBtnIcon}`} onClick={() => setStep('pick')} title="Change filament" dangerouslySetInnerHTML={{ __html: CLOSE_SVG }} />
         </div>
