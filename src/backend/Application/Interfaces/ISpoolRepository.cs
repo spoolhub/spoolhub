@@ -11,6 +11,11 @@ public interface ISpoolRepository
     Task<Spool?> GetActiveAsync();
     Task<Spool> CreateAsync(Spool spool);
     Task<Spool> UpdateAsync(Spool spool);
+    /// <summary>
+    /// Atomically subtract grams from <see cref="Spool.CurrentWeightG"/> (never below 0).
+    /// Returns the updated spool, or null if the id was not found.
+    /// </summary>
+    Task<Spool?> DeductWeightAsync(Guid spoolId, float grams);
     Task SetActiveAsync(Guid spoolId, bool isActive, bool clearStockLocation = false, string? stockLocation = null);
     Task ArchiveAsync(Guid id);
     Task DeleteAsync(Guid id);

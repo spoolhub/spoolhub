@@ -249,6 +249,15 @@
   flex: 1;
 }
 
+.trayLoadChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  min-width: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .flatName {
   font-size: 0.8125rem;
   font-weight: 600;
@@ -339,6 +348,30 @@
   font-weight: 700;
   color: var(--text-primary);
 }
+
+.flatWeightSplit {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.14rem;
+  font-size: 0.75rem;
+}
+
+.flatWeightPrimary {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.flatWeightSep {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+
+.flatWeightSecondary {
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 
 .flatSubName {
   font-size: 0.75rem;

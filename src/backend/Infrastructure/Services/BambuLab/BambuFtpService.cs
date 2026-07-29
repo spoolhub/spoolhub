@@ -44,17 +44,37 @@ public class BambuFtpService(ILogger<BambuFtpService> logger) : IBambuFtpService
         }
     }
 
-    private static string[] BuildCandidatePaths(string name)
+    internal static string[] BuildCandidatePaths(string name)
     {
-        var with3mf = name.EndsWith(".gcode.3mf", StringComparison.OrdinalIgnoreCase) ? name : $"{name}.gcode.3mf";
-        var withGcode = name.EndsWith(".gcode", StringComparison.OrdinalIgnoreCase) ? name : $"{name}.gcode";
+        var normalized = name.Replace('\\', '/').Trim();
+        var slash = normalized.LastIndexOf('/');
+        var fileName = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+        if (string.IsNullOrWhiteSpace(fileName))
+            return [];
 
-        return
-        [
-            $"/cache/{with3mf}",
-            $"/{with3mf}",
-            $"/cache/{withGcode}",
-            $"/{withGcode}",
-        ];
+        var bare = fileName;
+        if (bare.EndsWith(".gcode.3mf", StringComparison.OrdinalIgnoreCase))
+            bare = bare[..^".gcode.3mf".Length];
+        else if (bare.EndsWith(".3mf", StringComparison.OrdinalIgnoreCase))
+            bare = bare[..^".3mf".Length];
+        else if (bare.EndsWith(".gcode", StringComparison.OrdinalIgnoreCase))
+            bare = bare[..^".gcode".Length];
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            fileName,
+            $"{bare}.gcode.3mf",
+            $"{bare}.3mf",
+            $"{bare}.gcode",
+        };
+
+        var paths = new List<string>();
+        foreach (var n in names)
+        {
+            paths.Add($"/cache/{n}");
+            paths.Add($"/{n}");
+        }
+
+        return paths.ToArray();
     }
 }

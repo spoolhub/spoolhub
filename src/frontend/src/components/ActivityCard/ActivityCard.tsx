@@ -132,9 +132,24 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
     return m ? parseFloat(m[1]) : null
   })()
 
+  const printPlannedGrams = (() => {
+    if (activity.eventType !== 'PrintStarted' && activity.eventType !== 'PrintPaused' && activity.eventType !== 'PrintResumed')
+      return null
+    if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) return snap.estimatedGrams
+    return null
+  })()
+
+  const formatGrams = (grams: number): string => grams.toFixed(2)
+
   const printEstimatedMins = (
-    (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintPaused') && snap?.estimatedMins
+    (activity.eventType === 'PrintStarted'
+      || activity.eventType === 'PrintPaused'
+      || activity.eventType === 'PrintFailed')
+    && snap?.estimatedMins
   ) ? snap.estimatedMins : null
+  const printDurationMins = (activity.eventType === 'PrintCompleted' || activity.eventType === 'PrintFailed')
+    ? (snap?.durationMins ?? null)
+    : null
 
   const printStartedFile = (() => {
     if (activity.eventType !== 'PrintStarted' || !printFileLabel) return null
@@ -290,10 +305,19 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
 
     const rowDetail = (() => {
       if (isPrintEvent) {
+        // Print started / failed: printer name only in DETAIL
+        if (activity.eventType === 'PrintStarted' || activity.eventType === 'PrintFailed') {
+          return <span className={styles.flatPrinterName}>{activity.resourceName}</span>
+        }
         return (
           <>
             <span className={styles.flatPrinterName}>{activity.resourceName}</span>
-            <ActivityPrintLoadDetail snap={snap} accentColor={color} accentBg={bg} />
+            <ActivityPrintLoadDetail
+              snap={snap}
+              accentColor={color}
+              accentBg={bg}
+              gramsMode={activity.eventType === 'PrintCompleted' ? 'used' : 'planned'}
+            />
           </>
         )
       }
@@ -328,36 +352,98 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
 
     const rowInfo = (() => {
       if (isPrintEvent) {
-        const showWeightInInfo = activity.eventType === 'PrintStarted'
-          && snap?.weight != null && snap.weight > 0
-          && (snap.hasAms === true || (snap.loadedSpools?.length ?? 0) > 1)
+        const isStartedLike = activity.eventType === 'PrintStarted'
+          || activity.eventType === 'PrintPaused'
+          || activity.eventType === 'PrintResumed'
+        // Print started INFO: file name · ~grams will use · duration only
+        if (activity.eventType === 'PrintStarted') {
+          const hasFile = !!fileLabel
+          const hasGrams = printPlannedGrams != null && printPlannedGrams > 0
+          const hasDur = printEstimatedMins != null && printEstimatedMins > 0
+          return (
+            <>
+              {hasFile && <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>}
+              {!hasFile && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
+              {hasGrams && (
+                <>
+                  {(hasFile || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.flatUsedBadge}>~{formatGrams(printPlannedGrams!)}g</span>
+                  <span className={styles.flatUsedLabel}>{t('activityCard.willUse')}</span>
+                </>
+              )}
+              {hasDur && (
+                <>
+                  {(hasFile || hasGrams || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
+                  <span className={styles.flatEstTime}>{formatMins(printEstimatedMins!)}</span>
+                </>
+              )}
+            </>
+          )
+        }
+        // Print failed INFO: file name · duration only
+        if (activity.eventType === 'PrintFailed') {
+          const failedDur = (printEstimatedMins != null && printEstimatedMins > 0)
+            ? printEstimatedMins
+            : (printDurationMins != null && printDurationMins > 0 ? printDurationMins : null)
+          const hasFile = !!fileLabel
+          const hasDur = failedDur != null && failedDur > 0
+          return (
+            <>
+              {hasFile && <span className={styles.rowFile} title={fileLabel ?? undefined}>{fileLabel}</span>}
+              {!hasFile && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
+              {hasDur && (
+                <>
+                  {(hasFile || snap?.printJobId) && <span className={styles.flatSep}>·</span>}
+                  <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
+                  <span className={styles.flatEstTime}>{formatMins(failedDur!)}</span>
+                </>
+              )}
+            </>
+          )
+        }
         return (
           <>
-            {showWeightInInfo && (
-              <span className={styles.flatWeight}>{snap!.weight}g left</span>
-            )}
-            {printEstimatedMins != null && printEstimatedMins > 0 && (
+            {isStartedLike && printEstimatedMins != null && printEstimatedMins > 0 && (
               <>
-                {showWeightInInfo && <span className={styles.flatSep}>·</span>}
                 <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
                 <span className={styles.flatEstTime}>{formatMins(printEstimatedMins)}</span>
               </>
             )}
+            {isStartedLike && printPlannedGrams != null && printPlannedGrams > 0 && (
+              <>
+                {(printEstimatedMins != null && printEstimatedMins > 0) && (
+                  <span className={styles.flatSep}>·</span>
+                )}
+                <span className={styles.flatUsedBadge}>~{formatGrams(printPlannedGrams)}g</span>
+                <span className={styles.flatUsedLabel}>{t('activityCard.willUse')}</span>
+              </>
+            )}
             {isPrintCompleted && printUsedGrams != null && printUsedGrams > 0 && (
               <>
-                {(printEstimatedMins != null && printEstimatedMins > 0) && <span className={styles.flatSep}>·</span>}
-                <span className={styles.flatUsedBadge}>{printUsedGrams}g</span>
+                <span className={styles.flatUsedBadge}>{formatGrams(printUsedGrams)}g</span>
                 <span className={styles.flatUsedLabel}>{t('activityCard.used')}</span>
+              </>
+            )}
+            {isPrintCompleted && printDurationMins != null && printDurationMins > 0 && (
+              <>
+                {(printUsedGrams != null && printUsedGrams > 0) && <span className={styles.flatSep}>·</span>}
+                <span className={styles.rowInlineIcon}>{ICONS.clock}</span>
+                <span className={styles.flatEstTime}>{formatMins(printDurationMins)}</span>
               </>
             )}
             {fileLabel && (
               <>
-                {(showWeightInInfo
-                  || (printEstimatedMins != null && printEstimatedMins > 0)
-                  || (isPrintCompleted && printUsedGrams != null && printUsedGrams > 0)) && (
+                {((isStartedLike && (
+                  (printEstimatedMins != null && printEstimatedMins > 0)
+                  || (printPlannedGrams != null && printPlannedGrams > 0)
+                )) || (isPrintCompleted && (
+                  (printUsedGrams != null && printUsedGrams > 0)
+                  || (printDurationMins != null && printDurationMins > 0)
+                ))) && (
                   <span className={styles.flatSep}>·</span>
                 )}
-                <span className={styles.rowFile}>{fileLabel}</span>
+                <span className={styles.rowFile} title={fileLabel}>{fileLabel}</span>
               </>
             )}
             {!fileLabel && snap?.printJobId && <span className={styles.flatFileSkeleton} />}
@@ -455,11 +541,17 @@ export default function ActivityCard({ activity, flat, row, ledger, tableRow }: 
                       : null
                   ) : (
                     <>
-                      <ActivityPrintLoadDetail snap={snap} accentColor={color} accentBg={bg} leadingSep={false} />
+                      <ActivityPrintLoadDetail
+                        snap={snap}
+                        accentColor={color}
+                        accentBg={bg}
+                        leadingSep={false}
+                        gramsMode={activity.eventType === 'PrintCompleted' ? 'used' : 'planned'}
+                      />
                       {isPrintCompleted && printUsedGrams != null && printUsedGrams > 0 && (
                         <>
                           <span className={styles.flatSep}>·</span>
-                          <span className={styles.flatUsedBadge}>{printUsedGrams}g</span>
+                          <span className={styles.flatUsedBadge}>{formatGrams(printUsedGrams)}g</span>
                           <span className={styles.flatUsedLabel}>{t('activityCard.used')}</span>
                         </>
                       )}

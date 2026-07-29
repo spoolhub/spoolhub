@@ -90,17 +90,46 @@ export function buildMetaPills(activity: Activity, t: TFunction): string[] {
   const isPrint = PRINT_EVENTS.has(activity.eventType)
 
   if (isPrint) {
-    if (activity.eventType === 'PrintStarted' && snap?.weight != null && snap.weight > 0) {
-      pills.push(`${snap.weight}g left`)
+    // Print started: file name · ~grams will use · duration only
+    if (activity.eventType === 'PrintStarted') {
+      const file = parsePrintFile(activity)
+      if (file) pills.push(file)
+      if (snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
+        pills.push(`~${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
+      }
+      if (snap?.estimatedMins != null && snap.estimatedMins > 0) {
+        const h = Math.floor(snap.estimatedMins / 60)
+        const m = snap.estimatedMins % 60
+        pills.push(m > 0 ? `${h}h ${m}m` : `${h}h`)
+      }
+      return pills
     }
-    if ((activity.eventType === 'PrintStarted' || activity.eventType === 'PrintPaused')
+    // Print failed: file name · duration only
+    if (activity.eventType === 'PrintFailed') {
+      const file = parsePrintFile(activity)
+      if (file) pills.push(file)
+      const dur = (snap?.estimatedMins != null && snap.estimatedMins > 0)
+        ? snap.estimatedMins
+        : (snap?.durationMins != null && snap.durationMins > 0 ? snap.durationMins : null)
+      if (dur != null) {
+        const h = Math.floor(dur / 60)
+        const m = dur % 60
+        pills.push(m > 0 ? `${h}h ${m}m` : `${h}h`)
+      }
+      return pills
+    }
+    if (activity.eventType === 'PrintPaused'
       && snap?.estimatedMins != null && snap.estimatedMins > 0) {
       const h = Math.floor(snap.estimatedMins / 60)
       const m = snap.estimatedMins % 60
       pills.push(m > 0 ? `${h}h ${m}m` : `${h}h`)
     }
     if (activity.eventType === 'PrintCompleted' && snap?.gramsUsed != null && snap.gramsUsed > 0) {
-      pills.push(`${snap.gramsUsed}g ${t('activityCard.used')}`)
+      pills.push(`${snap.gramsUsed.toFixed(2)}g ${t('activityCard.used')}`)
+    }
+    if ((activity.eventType === 'PrintPaused' || activity.eventType === 'PrintResumed')
+      && snap?.estimatedGrams != null && snap.estimatedGrams > 0) {
+      pills.push(`~${snap.estimatedGrams.toFixed(2)}g ${t('activityCard.willUse')}`)
     }
     const file = parsePrintFile(activity)
     if (file) pills.push(file)

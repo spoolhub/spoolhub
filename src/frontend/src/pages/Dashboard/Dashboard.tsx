@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import styles from './Dashboard.module.css'
 import { useTranslation } from 'react-i18next'
-import { spoolsApi } from '@/api/spools'
 import { printersApi } from '@/api/printers'
 import { settingsApi } from '@/api/settings'
 import { useNfcHub } from '@/hooks/useNfcHub'
@@ -27,8 +26,9 @@ export default function Dashboard() {
     loading,
     setPrinters,
     setSpools,
+    refreshPrinterData,
     applyPrinters,
-  } = usePrinterCardsData({ spoolsPollMs: 60_000 })
+  } = usePrinterCardsData({ dataPollMs: 30_000 })
   const [detailSpool, setDetailSpool] = useState<SpoolResponse | null>(null)
   const [detailPrinterId, setDetailPrinterId] = useState<string | null>(null)
   const [weeklyUsedKg, setWeeklyUsedKg] = useState<number | null>(null)
@@ -42,19 +42,14 @@ export default function Dashboard() {
   }, [])
 
   const handleTrayAssigned = useCallback(() => {
-    printersApi.getAll().then(applyPrinters).catch(() => {})
-  }, [applyPrinters])
+    refreshPrinterData()
+  }, [refreshPrinterData])
 
   const handleSpoolUpdated = useCallback((updated: SpoolResponse) => {
-    setSpools(prev => {
-      const mapped = prev.map(s => s.id === updated.id ? updated : s)
-      if (!mapped.some(s => s.id === updated.id)) {
-        spoolsApi.getAll().then(setSpools).catch(() => {})
-        return prev
-      }
-      return mapped
-    })
-  }, [setSpools])
+    setSpools(prev => prev.map(s => s.id === updated.id ? updated : s))
+    setDetailSpool(prev => prev && prev.id === updated.id ? updated : prev)
+    printersApi.getAll().then(applyPrinters).catch(() => {})
+  }, [setSpools, applyPrinters])
   useNfcHub(() => {}, handleSpoolUpdated)
 
   const lowStockCount = spools.filter(s => s.currentWeightG < s.lowStockThresholdG).length
@@ -186,8 +181,10 @@ export default function Dashboard() {
               setDetailSpool(updated)
               setSpools(prev => prev.map(s => s.id === updated.id ? updated : s))
             }}
-            onDeleted={(id) => {
+            onDeleted={(id, wasActive) => {
               setSpools(prev => prev.filter(s => s.id !== id))
+              setDetailSpool(null)
+              if (wasActive) refreshPrinterData()
             }}
           />
         )}

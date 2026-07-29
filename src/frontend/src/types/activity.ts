@@ -1,10 +1,13 @@
 export interface LoadedSpoolSnapshot {
   slot: number
+  isLoaded?: boolean
   brand?: string
   colorName?: string
   colorHex?: string
   material?: string
   weight?: number
+  plannedGrams?: number
+  usedGrams?: number
   isActive?: boolean
 }
 
@@ -16,6 +19,8 @@ export interface ActivitySnapshot {
   colorName?: string
   stockLocation?: string
   estimatedMins?: number
+  durationMins?: number
+  estimatedGrams?: number
   printJobId?: string
   printFileName?: string
   gramsUsed?: number

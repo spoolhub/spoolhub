@@ -108,6 +108,7 @@ const createdSpool = {
   bedMax: 60,
   hasNfcTag: false,
   nfcTagUid: null,
+  nfcTagUids: [],
   printerId: null,
   printerName: null,
   amsSlot: null,
@@ -156,12 +157,14 @@ async function selectFilament() {
   await waitFor(() => screen.getByText('Select brand…'))
   fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
   await waitFor(() => expect(screen.getByDisplayValue('Select material…')).not.toBeDisabled())
-  fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+  fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
   await waitFor(() => screen.getByText('Jade White', { selector: 'div' }))
   fireEvent.click(screen.getByText('Jade White', { selector: 'div' }))
   await waitFor(() => screen.getByRole('button', { name: /Add spool/ }))
   // Placement is required before save — pick a storage location
   fireEvent.change(screen.getByDisplayValue('Select location…'), { target: { value: 'Shelf A1' } })
+  // Spool value is required
+  fireEvent.change(screen.getByPlaceholderText('Required'), { target: { value: '24.99' } })
 }
 
 function mockDefaults() {
@@ -481,7 +484,7 @@ describe('AddSpoolPage — profiles and catalog', () => {
     await waitFor(() => screen.getByText('Select brand…'))
     fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
     await waitFor(() => expect(screen.getByDisplayValue('Select material…')).not.toBeDisabled())
-    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-pressed', 'true'))
     expect(screen.getByText('1 filament')).toBeInTheDocument()
     expect(screen.queryByText('1000g spool')).not.toBeInTheDocument()
@@ -491,7 +494,7 @@ describe('AddSpoolPage — profiles and catalog', () => {
     renderPage('/spools/add/manual')
     await waitFor(() => screen.getByText('Select brand…'))
     fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
-    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-pressed', 'true'))
     fireEvent.click(screen.getByRole('button', { name: 'Saved profiles' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Saved profiles' })).toHaveAttribute('aria-pressed', 'true'))
@@ -566,7 +569,7 @@ describe('AddSpoolPage — form', () => {
     await waitFor(() => screen.getByText('Select brand…'))
     fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
     await waitFor(() => expect(screen.getByDisplayValue('Select material…')).not.toBeDisabled())
-    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
     await waitFor(() => screen.getByText('Jade White', { selector: 'div' }))
     expect(screen.getByText('Jade White', { selector: 'div' })).toBeInTheDocument()
   })
@@ -583,7 +586,7 @@ describe('AddSpoolPage — form', () => {
     await waitFor(() => screen.getByText('Select brand…'))
     fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
     await waitFor(() => expect(screen.getByDisplayValue('Select material…')).not.toBeDisabled())
-    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
     await waitFor(() => screen.getByText('Jade White', { selector: 'div' }))
     fireEvent.click(screen.getByText('Jade White', { selector: 'div' }))
     const addBtn = await screen.findByRole('button', { name: /Add spool/ })
@@ -647,10 +650,21 @@ describe('AddSpoolPage — form', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add spool/ }))
     await waitFor(() => expect(spoolsApi.add).toHaveBeenCalledWith(expect.objectContaining({
       brand: 'Bambu Lab',
-      material: 'PLA',
+      material: 'PLA Basic',
       colorName: 'Jade White',
       initialWeightG: 1000,
+      price: 24.99,
     })))
+  })
+
+  it('shakes and blocks save when spool value is empty', async () => {
+    vi.mocked(spoolsApi.add).mockResolvedValue(createdSpool)
+    renderPage('/spools/add/manual')
+    await selectFilament()
+    fireEvent.change(screen.getByPlaceholderText('Required'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add spool/ }))
+    expect(spoolsApi.add).not.toHaveBeenCalled()
+    expect(screen.getByPlaceholderText('Required')).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('adds as many spools as the quantity field says', async () => {

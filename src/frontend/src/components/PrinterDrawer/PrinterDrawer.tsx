@@ -40,10 +40,28 @@ function jobDate(iso: string) {
   return isToday ? `Today, ${time}` : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+function formatJobMinutes(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes))
+  if (mins < 60) return `${mins}m`
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  return m > 0 ? `${h}h ${m}m` : `${h}h`
+}
+
 function jobDuration(job: PrintJobResponse) {
-  if (!job.finishedAt) return '—'
-  const ms = new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()
-  return ms < 3_600_000 ? `${Math.round(ms / 60_000)}m` : `${Math.floor(ms / 3_600_000)}h ${Math.round((ms % 3_600_000) / 60_000)}m`
+  if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'finished') {
+    if (!job.finishedAt) return '—'
+    const ms = new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()
+    return formatJobMinutes(ms / 60_000)
+  }
+  if (job.finishedAt) {
+    const ms = new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()
+    return formatJobMinutes(ms / 60_000)
+  }
+  if (job.estimatedFinishTime != null && job.estimatedFinishTime > 0) {
+    return `~${formatJobMinutes(job.estimatedFinishTime)}`
+  }
+  return '—'
 }
 
 function jobRowClass(job: PrintJobResponse) {
@@ -366,14 +384,37 @@ export default function PrinterDrawer({ printer, spools, status, onClose, onSpoo
                               <div className={styles.jrFilaments}>
                                 {job.filaments.map(f => (
                                   <span key={f.id} className={styles.jrFil}>
+                                    {(f.slotIndex >= 0 || f.slotIndex === 254) && (
+                                      <span className={styles.jrTray}>
+                                        {f.slotIndex === 254
+                                          ? t('printHistory.trayExtra')
+                                          : `T${f.slotIndex + 1}`}
+                                      </span>
+                                    )}
                                     <SpoolIcon color={f.colorHex ?? '#888'} size={10} />
-                                    <span>{f.gramsUsed.toFixed(0)}g{f.slotIndex >= 0 ? ` (S${f.slotIndex + 1})` : ''}</span>
+                                    {(f.gramsUsed > 0 || (job.estimatedGrams ?? 0) > 0) && (
+                                      <span>
+                                        {f.gramsUsed > 0
+                                          ? `${f.gramsUsed.toFixed(2)}g`
+                                          : job.filaments.length === 1 && job.estimatedGrams
+                                            ? `~${job.estimatedGrams.toFixed(2)}g`
+                                            : null}
+                                      </span>
+                                    )}
                                   </span>
                                 ))}
                               </div>
                             )}
                           </div>
-                          <span className={styles.jrUsed}>{job.gramsUsed.toFixed(1)} g</span>
+                          <span className={styles.jrUsed}>
+                            {job.gramsUsed > 0
+                              ? `${job.gramsUsed.toFixed(2)} g`
+                              : job.estimatedGrams != null && job.estimatedGrams > 0
+                                ? `~${job.estimatedGrams.toFixed(2)} g`
+                                : (job.status === 'running' || job.status === 'paused')
+                                  ? '—'
+                                  : '0.0 g'}
+                          </span>
                         </div>
                       ))}
                     </div>

@@ -67,7 +67,7 @@ describe('AddSpoolProfilePage — brand picker', () => {
     await waitFor(() => screen.getByText('Select brand…'))
     fireEvent.change(screen.getByDisplayValue('Select brand…'), { target: { value: 'Bambu Lab' } })
     await waitFor(() => expect(screen.getByDisplayValue('Select material…')).not.toBeDisabled())
-    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA' } })
+    fireEvent.change(screen.getByDisplayValue('Select material…'), { target: { value: 'PLA Basic' } })
     await waitFor(() => screen.getByText('Jade White', { selector: 'div' }))
   })
 })

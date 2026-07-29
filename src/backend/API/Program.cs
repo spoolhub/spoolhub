@@ -173,6 +173,7 @@ builder.Services.AddScoped<CloudBrandHandlerFactory>();
 builder.Services.AddScoped<ICloudPrinterRegistrationService, CloudPrinterRegistrationService>();
 
 builder.Services.AddHostedService<ConnectionService>();
+builder.Services.AddHostedService<CloudPrintUsageSyncService>();
 builder.Services.AddSingleton<FilamentCacheWarmupService>();
 builder.Services.AddSingleton<IFilamentRefreshQueue>(sp => sp.GetRequiredService<FilamentCacheWarmupService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FilamentCacheWarmupService>());
